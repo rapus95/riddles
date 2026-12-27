@@ -5,12 +5,15 @@ import {
   appendBubbleSlot,
   assignLineBubble,
   clearLineBubble,
+  closeAlignDialog,
   createBubble,
   createInitialStore,
   deleteBubble,
   deserializeDocument,
   duplicateBubble,
+  mergeBubbles,
   movePlacedWord,
+  openAlignDialog,
   placeWordWithCluster,
   redo,
   removeBubbleSlot,
@@ -114,5 +117,52 @@ describe('puzzleStore lifecycle', () => {
     expect(parsed).toEqual(s.doc);
     expect(deserializeDocument('{invalid')).toBeNull();
     expect(deserializeDocument('{"foo": 1}')).toBeNull();
+  });
+
+  it('merges same-orientation bubbles, remaps lineBubbles, supports undo, and rejects mismatches', () => {
+    let s = createInitialStore(createPreset168());
+    s = createBubble(s, 'H', [5, 5]);
+    const srcId = s.activeBubbleId!;
+    s = createBubble(s, 'H', [4]);
+    const targetId = s.activeBubbleId!;
+    s = createBubble(s, 'V', [4, 4]);
+    const vId = s.activeBubbleId!;
+
+    s = assignLineBubble(s, 'H', 0, srcId);
+
+    // Mismatch H on V or self-drop -> no-op
+    const unchangedCross = mergeBubbles(s, srcId, vId);
+    expect(unchangedCross.doc.bubbles.length).toBe(3);
+    const unchangedSelf = mergeBubbles(s, srcId, srcId);
+    expect(unchangedSelf.doc.bubbles.length).toBe(3);
+
+    // Valid dual-composed merge: [4] + [5, 5] -> [4, 5, 5]
+    s = mergeBubbles(s, srcId, targetId);
+    expect(s.doc.bubbles.find((b) => b.id === srcId)).toBeUndefined();
+    expect(s.doc.bubbles.find((b) => b.id === targetId)?.slots).toEqual([4, 5, 5]);
+    expect(s.doc.lineBubbles.H[0]).toBe(targetId);
+    expect(s.activeBubbleId).toBe(targetId);
+
+    s = undo(s);
+    expect(s.doc.bubbles.find((b) => b.id === srcId)?.slots).toEqual([5, 5]);
+    expect(s.doc.bubbles.find((b) => b.id === targetId)?.slots).toEqual([4]);
+    expect(s.doc.lineBubbles.H[0]).toBe(srcId);
+  });
+
+  it('opens, closes, and auto-closes align dialog on addWordLink', () => {
+    let s = createInitialStore(createPreset168());
+    s = openAlignDialog(s, 'H:BAHR', 'V:EBEN');
+    expect(s.pendingAlignDialog).toEqual({
+      pieceAWordId: 'H:BAHR',
+      pieceBWordId: 'V:EBEN',
+    });
+
+    s = closeAlignDialog(s);
+    expect(s.pendingAlignDialog).toBeNull();
+
+    s = openAlignDialog(s, 'H:BAHR', 'V:EBEN');
+    s = addWordLink(s, 'H:BAHR', 'V:EBEN', 0, 1);
+    expect(s.pendingAlignDialog).toBeNull();
+    expect(s.doc.links.length).toBe(1);
   });
 });

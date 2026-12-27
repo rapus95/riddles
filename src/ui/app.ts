@@ -1,4 +1,4 @@
-import { findSharedCrossings } from '../model/clusters.ts';
+import { buildAlignPiece, hasAnyPossibleAlignment } from '../model/clusters.ts';
 import { checkVictory } from '../model/conflicts.ts';
 import type { AppStep } from '../model/types.ts';
 import {
@@ -7,6 +7,7 @@ import {
   assignLineBubble,
   clearAllPlacements,
   clearLineBubble,
+  closeAlignDialog,
   createBubble,
   createInitialStore,
   deleteBubble,
@@ -14,6 +15,8 @@ import {
   duplicateBubble,
   loadPersistedDocument,
   loadPresetSetup,
+  mergeBubbles,
+  openAlignDialog,
   persistDocument,
   placeWordWithCluster,
   redo,
@@ -25,24 +28,24 @@ import {
   resizeGrid,
   rotateBubbleSlots,
   serializeDocument,
+  setActiveBubbleId,
   setConstraintsSubTab,
   setFilter,
   setFixedLetter,
   setLinkSourceWordId,
   setNotice,
-  setPendingCrossPicker,
   setPlacementTab,
   setPuzzleName,
   setSelectedCell,
   setSetupToolMode,
   setStep,
   setWordList,
-  setActiveBubbleId,
   toggleHBarrier,
   toggleVBarrier,
   undo,
   type StoreState,
 } from '../store/puzzleStore.ts';
+import { renderAlignDialog } from './alignDialog.ts';
 import { renderConstraintsView } from './constraintsView.ts';
 import { esc } from './esc.ts';
 import { renderPlacementView } from './placementView.ts';
@@ -90,27 +93,18 @@ export function mountApp(root: HTMLElement): void {
   };
 
   const attemptWordLink = (wordAId: string, wordBId: string): void => {
-    const a = state.doc.setup.words.find((w) => w.id === wordAId);
-    const b = state.doc.setup.words.find((w) => w.id === wordBId);
-    if (!a || !b) return;
-    if (a.orientation === b.orientation) {
-      showNotice('Nur H-Wort × V-Wort können gekreuzt werden.');
+    if (wordAId === wordBId) return;
+    const pieceA = buildAlignPiece(state.doc.setup.words, state.doc.links, wordAId);
+    const pieceB = buildAlignPiece(state.doc.setup.words, state.doc.links, wordBId);
+    if (pieceA.id === pieceB.id) {
+      showNotice('Diese Wörter sind bereits im selben Cluster verankert.');
       return;
     }
-    const hW = a.orientation === 'H' ? a : b;
-    const vW = a.orientation === 'V' ? a : b;
-    const crossings = findSharedCrossings(hW, vW);
-    if (crossings.length === 0) {
-      showNotice(`Keine gemeinsamen Buchstaben: ${hW.text} × ${vW.text}`);
+    if (!hasAnyPossibleAlignment(pieceA, pieceB)) {
+      showNotice(`Keine gültige orthogonale Kreuzung zwischen ${pieceA.label} und ${pieceB.label}.`);
       return;
     }
-    if (crossings.length === 1) {
-      const cr = crossings[0]!;
-      update(addWordLink(state, hW.id, vW.id, cr.hIndex, cr.vIndex));
-      showNotice(`Verankert: ${hW.text} × ${vW.text} (${cr.letter})`);
-      return;
-    }
-    update(setPendingCrossPicker(state, { hWordId: hW.id, vWordId: vW.id, crossings }));
+    update(openAlignDialog(state, wordAId, wordBId), false);
   };
 
   const render = (): void => {
@@ -150,6 +144,7 @@ export function mountApp(root: HTMLElement): void {
       </nav>
 
       <main class="main-area" id="main-view"></main>
+      <div id="align-dialog-host"></div>
       ${state.notice ? `<div class="notice-bar">${esc(state.notice)}</div>` : ''}
     </div>`;
 
@@ -189,67 +184,77 @@ export function mountApp(root: HTMLElement): void {
     });
 
     const main = root.querySelector<HTMLElement>('#main-view');
-    if (!main) return;
+    if (main) {
+      if (state.step === 'setup') {
+        renderSetupView(main, state, {
+          onSetName: (name) => update(setPuzzleName(state, name)),
+          onResize: (r, c) => update(resizeGrid(state, r, c)),
+          onSetToolMode: (mode) => update(setSetupToolMode(state, mode), false),
+          onSelectCell: (r, c) => update(setSelectedCell(state, [r, c], false), false),
+          onToggleVBarrier: (r, c) => update(toggleVBarrier(state, r, c)),
+          onToggleHBarrier: (r, c) => update(toggleHBarrier(state, r, c)),
+          onSetFixedLetter: (r, c, letter) => update(setFixedLetter(state, r, c, letter)),
+          onSetWordList: (orient, raw) => update(setWordList(state, orient, raw)),
+          onLoadPreset: (setup) => update(loadPresetSetup(state, setup)),
+          onGoConstraints: () => update(setStep(state, 'constraints'), false),
+        });
+      } else if (state.step === 'constraints') {
+        renderConstraintsView(main, state, {
+          onSetSubTab: (sub) => update(setConstraintsSubTab(state, sub), false),
+          onUpdateFilter: (patch) => update(setFilter(state, patch), false),
+          onResetFilter: () => update(resetFilter(state), false),
+          onCreateBubble: (orient, slots) => update(createBubble(state, orient, slots)),
+          onSelectActiveBubble: (id) => update(setActiveBubbleId(state, id), false),
+          onAppendSlot: (bId, len) => update(appendBubbleSlot(state, bId, len)),
+          onMergeBubbles: (srcId, targetId) => {
+            update(mergeBubbles(state, srcId, targetId));
+            showNotice('Bubbles verschmolzen');
+          },
+          onReorderSlot: (bId, from, to) => update(reorderBubbleSlot(state, bId, from, to)),
+          onRotateBubble: (bId, dir) => update(rotateBubbleSlots(state, bId, dir)),
+          onDuplicateBubble: (bId) => update(duplicateBubble(state, bId)),
+          onRemoveSlot: (bId, idx) => update(removeBubbleSlot(state, bId, idx)),
+          onDeleteBubble: (bId) => update(deleteBubble(state, bId)),
+          onAttemptLink: attemptWordLink,
+          onRemoveLink: (linkId) => update(removeWordLink(state, linkId)),
+          onSetLinkSource: (wid) => update(setLinkSourceWordId(state, wid), false),
+          onNotify: showNotice,
+          onGoPlacement: () => update(setStep(state, 'placement'), false),
+        });
+      } else {
+        renderPlacementView(main, state, {
+          onSelectCell: (r, c) => update(setSelectedCell(state, [r, c], true), false),
+          onSetPlacementTab: (tab) => update(setPlacementTab(state, tab), false),
+          onAssignLineBubble: (orient, idx, bId) => {
+            update(assignLineBubble(state, orient, idx, bId));
+            showNotice(`Bubble auf ${orient === 'H' ? 'Z' : 'S'}${idx + 1} gesetzt`);
+          },
+          onClearLineBubble: (orient, idx) => update(clearLineBubble(state, orient, idx)),
+          onRotateBubble: (bId) => update(rotateBubbleSlots(state, bId, 1)),
+          onPlaceWord: (wordId, r, c) => {
+            update(placeWordWithCluster(state, wordId, r, c));
+          },
+          onRemovePlacement: (wordId, includeCluster) =>
+            update(removePlacement(state, wordId, includeCluster)),
+          onClearAllPlacements: () => update(clearAllPlacements(state)),
+          onUpdateFilter: (patch) => update(setFilter(state, patch), false),
+          onGoConstraints: () => update(setStep(state, 'constraints'), false),
+        });
+      }
+    }
 
-    if (state.step === 'setup') {
-      renderSetupView(main, state, {
-        onSetName: (name) => update(setPuzzleName(state, name)),
-        onResize: (r, c) => update(resizeGrid(state, r, c)),
-        onSetToolMode: (mode) => update(setSetupToolMode(state, mode), false),
-        onSelectCell: (r, c) => update(setSelectedCell(state, [r, c], false), false),
-        onToggleVBarrier: (r, c) => update(toggleVBarrier(state, r, c)),
-        onToggleHBarrier: (r, c) => update(toggleHBarrier(state, r, c)),
-        onSetFixedLetter: (r, c, letter) => update(setFixedLetter(state, r, c, letter)),
-        onSetWordList: (orient, raw) => update(setWordList(state, orient, raw)),
-        onLoadPreset: (setup) => update(loadPresetSetup(state, setup)),
-        onGoConstraints: () => update(setStep(state, 'constraints'), false),
-      });
-    } else if (state.step === 'constraints') {
-      renderConstraintsView(main, state, {
-        onSetSubTab: (sub) => update(setConstraintsSubTab(state, sub), false),
-        onUpdateFilter: (patch) => update(setFilter(state, patch), false),
-        onResetFilter: () => update(resetFilter(state), false),
-        onCreateBubble: (orient, slots) => update(createBubble(state, orient, slots)),
-        onSelectActiveBubble: (id) => update(setActiveBubbleId(state, id), false),
-        onAppendSlot: (bId, len) => update(appendBubbleSlot(state, bId, len)),
-        onReorderSlot: (bId, from, to) => update(reorderBubbleSlot(state, bId, from, to)),
-        onRotateBubble: (bId, dir) => update(rotateBubbleSlots(state, bId, dir)),
-        onDuplicateBubble: (bId) => update(duplicateBubble(state, bId)),
-        onRemoveSlot: (bId, idx) => update(removeBubbleSlot(state, bId, idx)),
-        onDeleteBubble: (bId) => update(deleteBubble(state, bId)),
-        onAttemptLink: attemptWordLink,
-        onConfirmCross: (hId, vId, hi, vi) => {
+    const dialogHost = root.querySelector<HTMLElement>('#align-dialog-host');
+    if (dialogHost && state.pendingAlignDialog) {
+      renderAlignDialog(dialogHost, state.doc, state.pendingAlignDialog, {
+        onConfirmLink: (hId, vId, hi, vi) => {
           update(addWordLink(state, hId, vId, hi, vi));
-          showNotice('Wortkreuz verankert');
+          showNotice('Wortkreuz eingerastet');
         },
-        onCancelCrossPicker: () => update(setPendingCrossPicker(state, null), false),
-        onRemoveLink: (linkId) => update(removeWordLink(state, linkId)),
-        onSetLinkSource: (wid) => update(setLinkSourceWordId(state, wid), false),
-        onGoPlacement: () => update(setStep(state, 'placement'), false),
-      });
-    } else {
-      renderPlacementView(main, state, {
-        onSelectCell: (r, c) => update(setSelectedCell(state, [r, c], true), false),
-        onSetPlacementTab: (tab) => update(setPlacementTab(state, tab), false),
-        onAssignLineBubble: (orient, idx, bId) => {
-          update(assignLineBubble(state, orient, idx, bId));
-          showNotice(`Bubble auf ${orient === 'H' ? 'Z' : 'S'}${idx + 1} gesetzt`);
-        },
-        onClearLineBubble: (orient, idx) => update(clearLineBubble(state, orient, idx)),
-        onRotateBubble: (bId) => update(rotateBubbleSlots(state, bId, 1)),
-        onPlaceWord: (wordId, r, c) => {
-          update(placeWordWithCluster(state, wordId, r, c));
-        },
-        onRemovePlacement: (wordId, includeCluster) =>
-          update(removePlacement(state, wordId, includeCluster)),
-        onClearAllPlacements: () => update(clearAllPlacements(state)),
-        onUpdateFilter: (patch) => update(setFilter(state, patch), false),
-        onGoConstraints: () => update(setStep(state, 'constraints'), false),
+        onCancel: () => update(closeAlignDialog(state), false),
       });
     }
   };
 
-  // Tastatur-Shortcuts: Undo/Redo, Escape, sowie direkte Fixbuchstaben-Eingabe in Phase 1
   window.addEventListener('keydown', (ev) => {
     const active = document.activeElement;
     const isInput =
@@ -276,7 +281,9 @@ export function mountApp(root: HTMLElement): void {
       return;
     }
     if (ev.key === 'Escape') {
-      update(setPendingCrossPicker(setLinkSourceWordId(state, null), null), false);
+      if (state.pendingAlignDialog || state.linkSourceWordId) {
+        update(closeAlignDialog(setLinkSourceWordId(state, null)), false);
+      }
       return;
     }
 

@@ -120,12 +120,12 @@ export function renderSetupView(
         </div>
         <div class="checksum-grid">
           <div class="checksum-box is-h">
-            <span class="checksum-label">Waagerecht (H)</span>
+            <span class="checksum-label">Horizontal (H)</span>
             <strong>${checksums.countH} Wörter · Σ ${checksums.sumH}</strong>
             <div class="len-pill-row">${renderLengthPills(checksums.lengthCountsH, 'is-h')}</div>
           </div>
           <div class="checksum-box is-v">
-            <span class="checksum-label">Senkrecht (V)</span>
+            <span class="checksum-label">Vertikal (V)</span>
             <strong>${checksums.countV} Wörter · Σ ${checksums.sumV}</strong>
             <div class="len-pill-row">${renderLengthPills(checksums.lengthCountsV, 'is-v')}</div>
           </div>
@@ -138,7 +138,7 @@ export function renderSetupView(
 
       <section class="card">
         <div class="card-head">
-          <h3 class="is-h-title">Waagerecht (H)</h3>
+          <h3 class="is-h-title">Horizontal (H)</h3>
           <span class="badge">${checksums.countH} Wörter</span>
         </div>
         <textarea id="setup-words-h" class="code-editor word-editor" placeholder="ARNO - BAHR - DAME …">${esc(hText)}</textarea>
@@ -149,7 +149,7 @@ export function renderSetupView(
 
       <section class="card">
         <div class="card-head">
-          <h3 class="is-v-title">Senkrecht (V)</h3>
+          <h3 class="is-v-title">Vertikal (V)</h3>
           <span class="badge">${checksums.countV} Wörter</span>
         </div>
         <textarea id="setup-words-v" class="code-editor word-editor" placeholder="ALS - ATEM - DAHEIM …">${esc(vText)}</textarea>

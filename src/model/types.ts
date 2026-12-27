@@ -182,11 +182,45 @@ export type GridEvaluation = {
   readonly victory: VictoryStatus;
 };
 
-export type PendingCrossPicker = {
-  readonly hWordId: string;
-  readonly vWordId: string;
-  readonly crossings: readonly SharedCrossing[];
+export type PendingAlignDialog = {
+  readonly pieceAWordId: string;
+  readonly pieceBWordId: string;
 };
+
+export type AlignPieceCell = {
+  readonly relRow: number;
+  readonly relCol: number;
+  readonly letter: string;
+  readonly hWordId?: string;
+  readonly hIndex?: number;
+  readonly vWordId?: string;
+  readonly vIndex?: number;
+};
+
+export type AlignPiece = {
+  readonly id: string;
+  readonly label: string;
+  readonly rows: number;
+  readonly cols: number;
+  readonly wordIds: readonly string[];
+  readonly cells: readonly AlignPieceCell[];
+};
+
+export type AlignmentValidation =
+  | {
+      readonly ok: true;
+      readonly link: {
+        readonly hWordId: string;
+        readonly vWordId: string;
+        readonly hIndex: number;
+        readonly vIndex: number;
+        readonly letter: string;
+      };
+    }
+  | {
+      readonly ok: false;
+      readonly reason: string;
+    };
 
 export function cellKey(r: number, c: number): CellKey {
   return `${r},${c}`;

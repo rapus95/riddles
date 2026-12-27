@@ -1,4 +1,8 @@
-import { buildAnchorClusters, findSharedCrossings } from '../model/clusters.ts';
+import {
+  buildAlignPiece,
+  buildAnchorClusters,
+  hasAnyPossibleAlignment,
+} from '../model/clusters.ts';
 import { filterWords } from '../model/parser.ts';
 import type {
   AnchorCluster,
@@ -9,8 +13,9 @@ import type {
   WordStatusFilter,
 } from '../model/types.ts';
 import type { StoreState } from '../store/puzzleStore.ts';
-import { bindPointerDrag, shouldSuppressClick } from './drag.ts';
+import { bindPointerDrag, shouldSuppressClick, type DragPayload, type DragTargetState } from './drag.ts';
 import { esc } from './esc.ts';
+import { renderWordGlyph } from './wordTile.ts';
 
 export type ConstraintsViewCallbacks = {
   readonly onSetSubTab: (sub: 'bubbles' | 'crosses') => void;
@@ -19,16 +24,16 @@ export type ConstraintsViewCallbacks = {
   readonly onCreateBubble: (orientation: Orientation, initialSlots: readonly number[]) => void;
   readonly onSelectActiveBubble: (bubbleId: string | null) => void;
   readonly onAppendSlot: (bubbleId: string, length: number) => void;
+  readonly onMergeBubbles: (sourceBubbleId: string, targetBubbleId: string) => void;
   readonly onReorderSlot: (bubbleId: string, fromIdx: number, toIdx: number) => void;
   readonly onRotateBubble: (bubbleId: string, dir: 1 | -1) => void;
   readonly onDuplicateBubble: (bubbleId: string) => void;
   readonly onRemoveSlot: (bubbleId: string, slotIndex: number) => void;
   readonly onDeleteBubble: (bubbleId: string) => void;
   readonly onAttemptLink: (wordAId: string, wordBId: string) => void;
-  readonly onConfirmCross: (hWordId: string, vWordId: string, hIndex: number, vIndex: number) => void;
-  readonly onCancelCrossPicker: () => void;
   readonly onRemoveLink: (linkId: string) => void;
   readonly onSetLinkSource: (wordId: string | null) => void;
+  readonly onNotify: (msg: string) => void;
   readonly onGoPlacement: () => void;
 };
 
@@ -81,33 +86,6 @@ function renderMiniClusterGrid(
   return `<div class="mini-grid" style="grid-template-columns: repeat(${cols}, 24px);">${gridCellsHtml.join('')}</div>`;
 }
 
-function renderCrossPreview(
-  hWord: WordEntry,
-  vWord: WordEntry,
-  hIndex: number,
-  vIndex: number,
-): string {
-  const rows = vWord.length;
-  const cols = hWord.length;
-  const cells: string[] = [];
-  for (let r = 0; r < rows; r += 1) {
-    for (let c = 0; c < cols; c += 1) {
-      const isH = r === vIndex;
-      const isV = c === hIndex;
-      if (isH && isV) {
-        cells.push(`<div class="mini-cell is-cross">${esc(hWord.text[c] ?? '')}</div>`);
-      } else if (isH) {
-        cells.push(`<div class="mini-cell is-h">${esc(hWord.text[c] ?? '')}</div>`);
-      } else if (isV) {
-        cells.push(`<div class="mini-cell is-v">${esc(vWord.text[r] ?? '')}</div>`);
-      } else {
-        cells.push(`<div class="mini-cell is-empty"></div>`);
-      }
-    }
-  }
-  return `<div class="mini-grid" style="grid-template-columns: repeat(${cols}, 20px);">${cells.join('')}</div>`;
-}
-
 function renderBubbleCard(
   bubble: CombinatoricsBubble,
   isActive: boolean,
@@ -142,7 +120,6 @@ function renderBubbleCard(
           )
           .join('');
 
-  // Separierte Wortspalten pro eindeutiger Länge in dieser Bubble
   const uniqueLengths = Array.from(new Set(bubble.slots));
   const bubbleWordsColsHtml = uniqueLengths
     .map((len) => {
@@ -159,10 +136,13 @@ function renderBubbleCard(
               .map((w) => {
                 const isLinked = linkedIds.has(w.id);
                 const isPlaced = placedIds.has(w.id);
-                return `<div class="mini-word-chip ${w.orientation === 'H' ? 'is-h' : 'is-v'} ${isPlaced ? 'is-placed' : ''} ${isLinked ? 'is-linked' : ''}" data-word-drag="${esc(w.id)}" data-word-orient="${w.orientation}" data-word-text="${esc(w.text)}" data-word-drop="${esc(w.id)}" title="${esc(w.text)} (${w.length}er) — ziehen für Wortkreuz">
-                  <span>${esc(w.text)}</span>
-                  ${isLinked ? '<span class="tag-dot" title="Verankert">⛓</span>' : ''}
-                  ${isPlaced ? '<span class="tag-dot is-ok" title="Platziert">✓</span>' : ''}
+                return `<div class="mini-word-chip ${w.orientation === 'H' ? 'is-h' : 'is-v'} ${w.orientation === 'V' ? 'is-v-vertical' : ''} ${isPlaced ? 'is-placed' : ''} ${isLinked ? 'is-linked' : ''}" data-word-drag="${esc(w.id)}" data-word-orient="${w.orientation}" data-word-text="${esc(w.text)}" data-word-drop="${esc(w.id)}" title="${esc(w.text)} (${w.length}${w.orientation}) — ziehen für Wortkreuz">
+                  ${renderWordGlyph(w.text, w.orientation)}
+                  ${
+                    w.orientation === 'V' && (isLinked || isPlaced)
+                      ? `<span class="v-tags-row">${isLinked ? '<span class="tag-dot" title="Verankert">⛓</span>' : ''}${isPlaced ? '<span class="tag-dot is-ok" title="Platziert">✓</span>' : ''}</span>`
+                      : `${isLinked ? '<span class="tag-dot" title="Verankert">⛓</span>' : ''}${isPlaced ? '<span class="tag-dot is-ok" title="Platziert">✓</span>' : ''}`
+                  }
                 </div>`;
               })
               .join('');
@@ -172,15 +152,16 @@ function renderBubbleCard(
           <strong>${len}er</strong>
           <span class="muted small">${countUsed}× im Muster · ${wordsForLen.length} Wörter</span>
         </div>
-        <div class="bubble-len-col-list">${wordsHtml}</div>
+        <div class="bubble-len-col-list ${bubble.orientation === 'V' ? 'is-v-list' : ''}">${wordsHtml}</div>
       </div>`;
     })
     .join('');
 
   return `<article class="bubble-card ${bubble.orientation === 'H' ? 'is-h' : 'is-v'} ${isActive ? 'is-active' : ''}" data-bubble-card="${esc(bubble.id)}" data-bubble-drop="${esc(bubble.id)}" data-bubble-orient="${bubble.orientation}">
-    <div class="bubble-card-head">
+    <div class="bubble-card-head" data-composed-drag="${esc(bubble.id)}" data-composed-orient="${bubble.orientation}" title="Kopfzeile ziehen, um diese Bubble mit einer anderen zu verschmelzen">
       <div class="bubble-head-left">
-        <span class="orient-badge ${bubble.orientation === 'H' ? 'is-h' : 'is-v'}">${bubble.orientation === 'H' ? 'Waagerecht' : 'Senkrecht'}</span>
+        <span class="bubble-drag-grip" aria-hidden="true">⠿</span>
+        <span class="orient-badge ${bubble.orientation === 'H' ? 'is-h' : 'is-v'}">${bubble.orientation === 'H' ? 'Horizontal' : 'Vertikal'}</span>
         <span class="badge ${sumCls}">${sumLabel}</span>
       </div>
       <div class="bubble-actions">
@@ -203,7 +184,7 @@ export function renderConstraintsView(
   state: StoreState,
   cb: ConstraintsViewCallbacks,
 ): void {
-  const { doc, filter, activeBubbleId, pendingCrossPicker, linkSourceWordId, constraintsSubTab } = state;
+  const { doc, filter, activeBubbleId, linkSourceWordId, constraintsSubTab } = state;
   const wordMap = new Map(doc.setup.words.map((w) => [w.id, w]));
   const clusters = buildAnchorClusters(doc.setup.words, doc.links);
   const linkedIds = new Set<string>();
@@ -213,7 +194,6 @@ export function renderConstraintsView(
   }
   const placedIds = new Set(doc.placements.map((p) => p.wordId));
 
-  // Längen-Kataloge je Orientierung
   const buildLengthCounts = (orient: Orientation): readonly (readonly [number, number])[] => {
     const counts = new Map<number, number>();
     for (const w of doc.setup.words) {
@@ -232,43 +212,25 @@ export function renderConstraintsView(
     linkedWordIds: linkedIds,
     placedWordIds: placedIds,
   }).slice().sort((a, b) => {
-    if (a.orientation !== b.orientation) return a.orientation.localeCompare(b.orientation);
     if (a.length !== b.length) return a.length - b.length;
     return a.text.localeCompare(b.text);
   });
+  const bankH = filteredBankWords.filter((w) => w.orientation === 'H');
+  const bankV = filteredBankWords.filter((w) => w.orientation === 'V');
 
   const activeLenSet = new Set(filter.lengths);
   const linkSourceWord = linkSourceWordId ? wordMap.get(linkSourceWordId) ?? null : null;
-
-  const pickerHtml = (() => {
-    if (!pendingCrossPicker) return '';
-    const hW = wordMap.get(pendingCrossPicker.hWordId);
-    const vW = wordMap.get(pendingCrossPicker.vWordId);
-    if (!hW || !vW) return '';
-    return `<div class="cross-picker-card">
-      <div class="card-head">
-        <h3>Kreuzungspunkt wählen: <span class="is-h-title">${esc(hW.text)}</span> × <span class="is-v-title">${esc(vW.text)}</span></h3>
-        <button type="button" class="btn btn-ghost btn-sm" id="cross-picker-cancel">Abbrechen</button>
-      </div>
-      <div class="cross-picker-grid">
-        ${pendingCrossPicker.crossings
-          .map(
-            (cr) => `<button type="button" class="cross-option-btn" data-cross-pick="${cr.hIndex}:${cr.vIndex}">
-              ${renderCrossPreview(hW, vW, cr.hIndex, cr.vIndex)}
-              <span class="small"><strong>${esc(cr.letter)}</strong> · H[${cr.hIndex + 1}] × V[${cr.vIndex + 1}]</span>
-            </button>`,
-          )
-          .join('')}
-      </div>
-    </div>`;
-  })();
+  const linkSourcePiece = linkSourceWord
+    ? buildAlignPiece(doc.setup.words, doc.links, linkSourceWord.id)
+    : null;
 
   const clustersHtml =
     clusters.length === 0
-      ? `<p class="muted small">Noch keine Wortkreuze verankert. Ziehe ein waagerechtes Wort auf ein senkrechtes Wort (oder nutze den Link-Button ⛓).</p>`
+      ? `<p class="muted small">Noch keine Wortkreuze verankert. Ziehe ein Wort auf ein anderes Wort oder auf einen bestehenden Cluster (oder nutze <code>⛓</code>).</p>`
       : `<div class="cluster-grid">
           ${clusters
             .map((cl) => {
+              const anchorId = cl.members[0]?.wordId ?? '';
               const linkChips = cl.linkIds
                 .map((lid) => {
                   const link = doc.links.find((l) => l.id === lid);
@@ -282,7 +244,7 @@ export function renderConstraintsView(
                   </span>`;
                 })
                 .join('');
-              return `<article class="cluster-card ${cl.isConsistent ? '' : 'is-conflict'}" data-cluster-id="${esc(cl.id)}">
+              return `<article class="cluster-card ${cl.isConsistent ? '' : 'is-conflict'}" data-cluster-id="${esc(cl.id)}" data-cluster-drag="${esc(anchorId)}" data-cluster-drop="${esc(anchorId)}" title="Ziehe ein Wort hierher (oder ziehe diesen Cluster auf ein anderes Wort), um den Ausrichtungs-Dialog zu öffnen">
                 <div class="cluster-head">
                   <span class="badge ${cl.isConsistent ? 'badge-ok' : 'badge-err'}">${cl.members.length} Wörter ${cl.isConsistent ? '✓' : '⚠ Konflikt'}</span>
                   ${cl.inconsistencyReason ? `<span class="small danger-text">${esc(cl.inconsistencyReason)}</span>` : ''}
@@ -296,7 +258,7 @@ export function renderConstraintsView(
 
   const bubblesHtml =
     doc.bubbles.length === 0
-      ? `<p class="muted small">Noch keine Bubbles. Ziehe eine Längengruppe unten auf <strong>+ Neue H-Bubble</strong> oder <strong>+ Neue V-Bubble</strong> (oder klicke einfach darauf).</p>`
+      ? `<p class="muted small">Noch keine Bubbles. Ziehe zwei gleichgerichtete Längengruppen aufeinander oder auf <strong>+ Neue H/V-Bubble</strong>.</p>`
       : doc.bubbles
           .map((b) =>
             renderBubbleCard(
@@ -310,6 +272,27 @@ export function renderConstraintsView(
             ),
           )
           .join('');
+
+  const renderBankWordChip = (w: WordEntry): string => {
+    const isLinked = linkedIds.has(w.id);
+    const isPlaced = placedIds.has(w.id);
+    const isSource = linkSourceWordId === w.id;
+    let compatCls = '';
+    if (linkSourcePiece && linkSourceWordId !== w.id) {
+      const targetPiece = buildAlignPiece(doc.setup.words, doc.links, w.id);
+      compatCls = hasAnyPossibleAlignment(linkSourcePiece, targetPiece)
+        ? 'is-cross-compat'
+        : 'is-cross-none';
+    }
+    const isV = w.orientation === 'V';
+    return `<div class="bank-word-chip ${isV ? 'is-v is-v-vertical' : 'is-h'} ${isLinked ? 'is-linked' : ''} ${isPlaced ? 'is-placed' : ''} ${isSource ? 'is-link-src' : ''} ${compatCls}" data-word-drag="${esc(w.id)}" data-word-drop="${esc(w.id)}" data-word-orient="${w.orientation}" data-word-text="${esc(w.text)}">
+      ${renderWordGlyph(w.text, w.orientation)}
+      <div class="bank-word-footer">
+        <span class="bank-word-meta">${w.length}${w.orientation}</span>
+        <button type="button" class="chip-mini-btn link-tap-btn" data-link-tap="${esc(w.id)}" title="Für Wortkreuz auswählen">⛓</button>
+      </div>
+    </div>`;
+  };
 
   container.innerHTML = `<div class="constraints-shell">
     <section class="card filter-bar-card">
@@ -359,8 +342,6 @@ export function renderConstraintsView(
       <button type="button" class="pill-btn ${constraintsSubTab === 'crosses' ? 'is-active' : ''}" data-subtab="crosses">Wortkreuze &amp; Cluster (${clusters.length})</button>
     </div>
 
-    ${pickerHtml}
-
     <div class="constraints-grid sub-${constraintsSubTab}">
       <section class="card bubbles-pane">
         <div class="card-head">
@@ -374,20 +355,20 @@ export function renderConstraintsView(
             ${hLengths
               .map(
                 ([len, cnt]) =>
-                  `<div class="len-drag-chip is-h" data-len-drag="H:${len}" title="Ziehen auf neue/bestehende H-Bubble oder klicken">${len}er · ${cnt}</div>`,
+                  `<div class="len-drag-chip is-h" data-len-drag="H:${len}" data-primary-drop="H:${len}" data-bubble-orient="H" title="Auf andere H-Primary, H-Bubble oder + Neue H-Bubble ziehen">${len}er · ${cnt}</div>`,
               )
               .join('')}
-            <button type="button" class="new-bubble-drop is-h" data-new-bubble-drop="H" id="new-bubble-h">+ Neue H-Bubble (Σ=${doc.setup.cols})</button>
+            <button type="button" class="new-bubble-drop is-h" data-new-bubble-drop="H" data-bubble-orient="H" id="new-bubble-h">+ Neue H-Bubble (Σ=${doc.setup.cols})</button>
           </div>
           <div class="catalog-row">
             <span class="orient-badge is-v">V</span>
             ${vLengths
               .map(
                 ([len, cnt]) =>
-                  `<div class="len-drag-chip is-v" data-len-drag="V:${len}" title="Ziehen auf neue/bestehende V-Bubble oder klicken">${len}er · ${cnt}</div>`,
+                  `<div class="len-drag-chip is-v" data-len-drag="V:${len}" data-primary-drop="V:${len}" data-bubble-orient="V" title="Auf andere V-Primary, V-Bubble oder + Neue V-Bubble ziehen">${len}er · ${cnt}</div>`,
               )
               .join('')}
-            <button type="button" class="new-bubble-drop is-v" data-new-bubble-drop="V" id="new-bubble-v">+ Neue V-Bubble (Σ=${doc.setup.rows})</button>
+            <button type="button" class="new-bubble-drop is-v" data-new-bubble-drop="V" data-bubble-orient="V" id="new-bubble-v">+ Neue V-Bubble (Σ=${doc.setup.rows})</button>
           </div>
         </div>
 
@@ -403,10 +384,10 @@ export function renderConstraintsView(
         ${
           linkSourceWord
             ? `<div class="link-mode-banner">
-                 <span>Anker-Quelle: <strong>${esc(linkSourceWord.text)}</strong> (${linkSourceWord.orientation}) — tippe jetzt ein passendes ${linkSourceWord.orientation === 'H' ? 'V' : 'H'}-Wort an!</span>
+                 <span>Anker-Quelle: <strong>${esc(linkSourceWord.text)}</strong> (${linkSourceWord.orientation}) — tippe ein passendes Zielwort oder einen Cluster an!</span>
                  <button type="button" class="btn btn-ghost btn-xs" id="cancel-link-mode">Abbrechen</button>
                </div>`
-            : `<p class="muted small">Ziehe ein Wort auf ein gegengerichtetes Wort, um sie starr zu verankern (oder nutze <code>⛓</code> zum Antippen).</p>`
+            : `<p class="muted small">Ziehe ein Wort auf ein anderes Wort oder auf einen Cluster, um beide im <strong>2D-Ausrichtungs-Dialog</strong> exakt aneinander einzurasten.</p>`
         }
 
         <div class="clusters-wrap">${clustersHtml}</div>
@@ -415,33 +396,22 @@ export function renderConstraintsView(
           <h3>Wortbank</h3>
           <span class="muted small">${filteredBankWords.length} / ${doc.setup.words.length}</span>
         </div>
-        <div class="word-bank-grid">
-          ${filteredBankWords
-            .map((w) => {
-              const isLinked = linkedIds.has(w.id);
-              const isPlaced = placedIds.has(w.id);
-              const isSource = linkSourceWordId === w.id;
-              let crossHint = '';
-              let compatCls = '';
-              if (linkSourceWord && linkSourceWord.orientation !== w.orientation) {
-                const cr = findSharedCrossings(linkSourceWord, w);
-                if (cr.length > 0) {
-                  compatCls = 'is-cross-compat';
-                  const letters = Array.from(new Set(cr.map((x) => x.letter))).join(',');
-                  crossHint = `<span class="cross-hint">×${esc(letters)}</span>`;
-                } else {
-                  compatCls = 'is-cross-none';
-                }
-              }
-              return `<div class="bank-word-chip ${w.orientation === 'H' ? 'is-h' : 'is-v'} ${isLinked ? 'is-linked' : ''} ${isPlaced ? 'is-placed' : ''} ${isSource ? 'is-link-src' : ''} ${compatCls}" data-word-drag="${esc(w.id)}" data-word-drop="${esc(w.id)}" data-word-orient="${w.orientation}" data-word-text="${esc(w.text)}">
-                <span class="bank-word-text">${esc(w.text)}</span>
-                <span class="bank-word-meta">${w.length}${w.orientation}</span>
-                ${crossHint}
-                <button type="button" class="chip-mini-btn link-tap-btn" data-link-tap="${esc(w.id)}" title="Für Wortkreuz auswählen">⛓</button>
-              </div>`;
-            })
-            .join('')}
-        </div>
+        ${
+          bankH.length > 0
+            ? `<div class="bank-section bank-section-h">
+                 <span class="orient-badge is-h">Horizontal (${bankH.length})</span>
+                 <div class="word-bank-grid">${bankH.map(renderBankWordChip).join('')}</div>
+               </div>`
+            : ''
+        }
+        ${
+          bankV.length > 0
+            ? `<div class="bank-section bank-section-v">
+                 <span class="orient-badge is-v">Vertikal (${bankV.length})</span>
+                 <div class="word-bank-grid is-v-list">${bankV.map(renderBankWordChip).join('')}</div>
+               </div>`
+            : ''
+        }
       </section>
     </div>
   </div>`;
@@ -485,10 +455,55 @@ export function renderConstraintsView(
     );
   });
 
-  // Bubble-Erstellung & Drag von Längengruppen
+  // Bubble-Erstellung
   container.querySelector('#new-bubble-h')?.addEventListener('click', () => cb.onCreateBubble('H', []));
   container.querySelector('#new-bubble-v')?.addEventListener('click', () => cb.onCreateBubble('V', []));
 
+  const BUBBLE_DROP_SELECTOR = '[data-primary-drop], [data-bubble-drop], [data-new-bubble-drop]';
+
+  const clearBubbleMergeHints = (): void => {
+    container.querySelectorAll('.is-merge-target, .is-merge-mismatch').forEach((el) => {
+      el.classList.remove('is-merge-target', 'is-merge-mismatch');
+    });
+  };
+
+  const classifyBubbleTarget = (
+    payload: DragPayload,
+    srcEl: HTMLElement,
+    target: HTMLElement,
+  ): DragTargetState => {
+    if (target === srcEl) return 'neutral';
+    const dragOrient =
+      payload.kind === 'length-group' || payload.kind === 'composed-bubble'
+        ? payload.orientation
+        : null;
+    if (!dragOrient) return 'neutral';
+
+    const targetOrient = target.dataset['bubbleOrient'] as Orientation | undefined;
+    if (targetOrient && targetOrient !== dragOrient) {
+      return 'invalid';
+    }
+    if (payload.kind === 'composed-bubble') {
+      const targetBubbleId = target.dataset['bubbleDrop'];
+      if (targetBubbleId === payload.bubbleId) return 'neutral';
+      if (target.dataset['newBubbleDrop']) return 'invalid';
+    }
+    return 'valid';
+  };
+
+  const highlightBubbleTargets = (dragOrient: Orientation, srcEl: HTMLElement): void => {
+    container.querySelectorAll<HTMLElement>(BUBBLE_DROP_SELECTOR).forEach((el) => {
+      if (el === srcEl) return;
+      const tOrient = el.dataset['bubbleOrient'] as Orientation | undefined;
+      if (tOrient === dragOrient) {
+        el.classList.add('is-merge-target');
+      } else {
+        el.classList.add('is-merge-mismatch');
+      }
+    });
+  };
+
+  // Drag von Primary Bubbles (Längengruppen)
   container.querySelectorAll<HTMLElement>('[data-len-drag]').forEach((chip) => {
     const [orient, lenStr] = (chip.dataset['lenDrag'] ?? 'H:4').split(':');
     const orientation = orient as Orientation;
@@ -512,24 +527,90 @@ export function renderConstraintsView(
         length,
         label: `${orientation} · ${length}er`,
       },
-      '[data-bubble-drop], [data-new-bubble-drop]',
+      BUBBLE_DROP_SELECTOR,
       {
-        onDrop: (payload, target) => {
-          if (!target || payload.kind !== 'length-group') return;
+        onStart: () => highlightBubbleTargets(orientation, chip),
+        classifyTarget: (payload, target) => classifyBubbleTarget(payload, chip, target),
+        onDrop: (payload, target, dropState) => {
+          clearBubbleMergeHints();
+          if (!target || payload.kind !== 'length-group' || target === chip) return;
+          if (dropState === 'invalid') {
+            cb.onNotify('Nur gleiche Richtung kombinierbar (H+H oder V+V).');
+            return;
+          }
           const newOrient = target.dataset['newBubbleDrop'] as Orientation | undefined;
-          if (newOrient) {
+          if (newOrient && newOrient === payload.orientation) {
             cb.onCreateBubble(newOrient, [payload.length]);
             return;
           }
+          const primaryRaw = target.dataset['primaryDrop'];
+          if (primaryRaw) {
+            const [pOrient, pLenStr] = primaryRaw.split(':');
+            if (pOrient === payload.orientation) {
+              cb.onCreateBubble(payload.orientation, [Number(pLenStr), payload.length]);
+            }
+            return;
+          }
           const bId = target.dataset['bubbleDrop'];
-          if (!bId) return;
-          const targetBubble = doc.bubbles.find((b) => b.id === bId);
-          if (targetBubble && targetBubble.orientation === payload.orientation) {
-            cb.onAppendSlot(bId, payload.length);
-          } else {
-            cb.onCreateBubble(payload.orientation, [payload.length]);
+          if (bId) {
+            const targetBubble = doc.bubbles.find((b) => b.id === bId);
+            if (targetBubble && targetBubble.orientation === payload.orientation) {
+              cb.onAppendSlot(bId, payload.length);
+            }
           }
         },
+        onCancel: clearBubbleMergeHints,
+      },
+    );
+  });
+
+  // Drag von Composed Bubbles (Header) auf Primary oder andere Composed Bubble
+  container.querySelectorAll<HTMLElement>('[data-composed-drag]').forEach((head) => {
+    const bId = head.dataset['composedDrag']!;
+    const bubble = doc.bubbles.find((b) => b.id === bId);
+    if (!bubble) return;
+    const cardEl = head.closest<HTMLElement>('[data-bubble-card]') ?? head;
+
+    bindPointerDrag(
+      head,
+      {
+        kind: 'composed-bubble',
+        bubbleId: bubble.id,
+        orientation: bubble.orientation,
+        slots: bubble.slots,
+        label: `${bubble.orientation}: ${bubble.slots.join('+') || 'leer'}`,
+      },
+      '[data-primary-drop], [data-bubble-drop]',
+      {
+        onStart: () => {
+          container.querySelectorAll<HTMLElement>('[data-primary-drop], [data-bubble-drop]').forEach((el) => {
+            if (el === cardEl || el.dataset['bubbleDrop'] === bubble.id) return;
+            const tOrient = el.dataset['bubbleOrient'] as Orientation | undefined;
+            el.classList.add(tOrient === bubble.orientation ? 'is-merge-target' : 'is-merge-mismatch');
+          });
+        },
+        classifyTarget: (payload, target) => classifyBubbleTarget(payload, cardEl, target),
+        onDrop: (payload, target, dropState) => {
+          clearBubbleMergeHints();
+          if (!target || payload.kind !== 'composed-bubble') return;
+          if (dropState === 'invalid') {
+            cb.onNotify('Nur gleiche Richtung verschmelzbar (H+H oder V+V).');
+            return;
+          }
+          const primaryRaw = target.dataset['primaryDrop'];
+          if (primaryRaw) {
+            const [pOrient, pLenStr] = primaryRaw.split(':');
+            if (pOrient === payload.orientation) {
+              cb.onAppendSlot(payload.bubbleId, Number(pLenStr));
+            }
+            return;
+          }
+          const targetBid = target.dataset['bubbleDrop'];
+          if (targetBid && targetBid !== payload.bubbleId) {
+            cb.onMergeBubbles(payload.bubbleId, targetBid);
+          }
+        },
+        onCancel: clearBubbleMergeHints,
       },
     );
   });
@@ -601,49 +682,82 @@ export function renderConstraintsView(
     );
   });
 
-  // Drag von Wörtern (aus Bubbles ODER Wortbank) auf anderes Wort für Wortkreuz
+  // Drag von Wörtern & Clustern auf Wörter oder Cluster -> öffnet 2D-Alignment-Dialog!
+  const ALIGN_DROP_SELECTOR = '[data-word-drop], [data-cluster-drop]';
+
   const clearWordHints = (): void => {
     container.querySelectorAll('.is-drag-compat, .is-drag-incompat').forEach((el) => {
       el.classList.remove('is-drag-compat', 'is-drag-incompat');
     });
   };
 
+  const resolveDropAnchorId = (target: HTMLElement): string | null =>
+    target.dataset['wordDrop'] ?? target.dataset['clusterDrop'] ?? null;
+
+  const highlightAlignTargets = (srcWordId: string): void => {
+    const srcPiece = buildAlignPiece(doc.setup.words, doc.links, srcWordId);
+    container.querySelectorAll<HTMLElement>(ALIGN_DROP_SELECTOR).forEach((tEl) => {
+      const tid = resolveDropAnchorId(tEl);
+      if (!tid || tid === srcWordId) return;
+      const tPiece = buildAlignPiece(doc.setup.words, doc.links, tid);
+      if (tPiece.id === srcPiece.id) return;
+      tEl.classList.add(hasAnyPossibleAlignment(srcPiece, tPiece) ? 'is-drag-compat' : 'is-drag-incompat');
+    });
+  };
+
+  const makeAlignHandlers = (srcWordId: string) => {
+    const srcPiece = buildAlignPiece(doc.setup.words, doc.links, srcWordId);
+    return {
+      onStart: () => highlightAlignTargets(srcWordId),
+      classifyTarget: (_payload: DragPayload, target: HTMLElement): DragTargetState => {
+        const tid = resolveDropAnchorId(target);
+        if (!tid || tid === srcWordId) return 'neutral';
+        const tPiece = buildAlignPiece(doc.setup.words, doc.links, tid);
+        if (tPiece.id === srcPiece.id) return 'neutral';
+        return hasAnyPossibleAlignment(srcPiece, tPiece) ? 'valid' : 'invalid';
+      },
+      onDrop: (_payload: DragPayload, target: HTMLElement | null, dropState: DragTargetState) => {
+        clearWordHints();
+        if (!target) return;
+        const tid = resolveDropAnchorId(target);
+        if (!tid || tid === srcWordId) return;
+        if (dropState === 'invalid') {
+          cb.onNotify('Keine gültige orthogonale Kreuzung (H × V) möglich.');
+          return;
+        }
+        if (dropState === 'valid') {
+          cb.onAttemptLink(srcWordId, tid);
+        }
+      },
+      onCancel: clearWordHints,
+    };
+  };
+
   container.querySelectorAll<HTMLElement>('[data-word-drag]').forEach((wordEl) => {
     const wordId = wordEl.dataset['wordDrag']!;
     const orient = wordEl.dataset['wordOrient'] as Orientation;
     const text = wordEl.dataset['wordText'] ?? wordId;
-    const srcWord = wordMap.get(wordId);
-
     bindPointerDrag(
       wordEl,
       { kind: 'word', wordId, orientation: orient, text, label: `${text} (${orient})` },
-      '[data-word-drop]',
-      {
-        onStart: () => {
-          if (!srcWord) return;
-          container.querySelectorAll<HTMLElement>('[data-word-drop]').forEach((tEl) => {
-            const tid = tEl.dataset['wordDrop']!;
-            if (tid === wordId) return;
-            const tw = wordMap.get(tid);
-            if (!tw || tw.orientation === srcWord.orientation) return;
-            const cr = findSharedCrossings(srcWord, tw);
-            tEl.classList.add(cr.length > 0 ? 'is-drag-compat' : 'is-drag-incompat');
-          });
-        },
-        onDrop: (payload, target) => {
-          clearWordHints();
-          if (!target || payload.kind !== 'word') return;
-          const targetId = target.dataset['wordDrop'];
-          if (targetId && targetId !== payload.wordId) {
-            cb.onAttemptLink(payload.wordId, targetId);
-          }
-        },
-        onCancel: clearWordHints,
-      },
+      ALIGN_DROP_SELECTOR,
+      makeAlignHandlers(wordId),
     );
   });
 
-  // Tap-Fallback für Wortkreuze
+  container.querySelectorAll<HTMLElement>('[data-cluster-drag]').forEach((cardEl) => {
+    const anchorWordId = cardEl.dataset['clusterDrag'];
+    if (!anchorWordId) return;
+    const piece = buildAlignPiece(doc.setup.words, doc.links, anchorWordId);
+    bindPointerDrag(
+      cardEl,
+      { kind: 'cluster', anchorWordId, label: `⛓ ${piece.label}` },
+      ALIGN_DROP_SELECTOR,
+      makeAlignHandlers(anchorWordId),
+    );
+  });
+
+  // Tap-Fallback für Wortkreuze (öffnet ebenfalls den Alignment-Dialog!)
   container.querySelectorAll<HTMLButtonElement>('[data-link-tap]').forEach((btn) => {
     btn.addEventListener('click', (ev) => {
       ev.stopPropagation();
@@ -658,28 +772,17 @@ export function renderConstraintsView(
     });
   });
 
-  container.querySelectorAll<HTMLElement>('[data-word-drop]').forEach((el) => {
+  container.querySelectorAll<HTMLElement>(ALIGN_DROP_SELECTOR).forEach((el) => {
     el.addEventListener('click', () => {
       if (shouldSuppressClick() || !linkSourceWordId) return;
-      const tid = el.dataset['wordDrop']!;
-      if (tid !== linkSourceWordId) {
+      const tid = resolveDropAnchorId(el);
+      if (tid && tid !== linkSourceWordId) {
         cb.onAttemptLink(linkSourceWordId, tid);
       }
     });
   });
 
   container.querySelector('#cancel-link-mode')?.addEventListener('click', () => cb.onSetLinkSource(null));
-  container.querySelector('#cross-picker-cancel')?.addEventListener('click', cb.onCancelCrossPicker);
-
-  container.querySelectorAll<HTMLButtonElement>('[data-cross-pick]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      if (!pendingCrossPicker) return;
-      const [hi, vi] = (btn.dataset['crossPick'] ?? '0:0').split(':').map(Number);
-      if (hi !== undefined && vi !== undefined) {
-        cb.onConfirmCross(pendingCrossPicker.hWordId, pendingCrossPicker.vWordId, hi, vi);
-      }
-    });
-  });
 
   container.querySelectorAll<HTMLButtonElement>('[data-remove-link]').forEach((btn) => {
     btn.addEventListener('click', (ev) => {

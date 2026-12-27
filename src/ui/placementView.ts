@@ -17,6 +17,7 @@ import type { PlacementDrawerTab, StoreState } from '../store/puzzleStore.ts';
 import { bindPointerDrag } from './drag.ts';
 import { esc } from './esc.ts';
 import { renderGridCanvas } from './gridCanvas.ts';
+import { renderWordGlyph } from './wordTile.ts';
 
 export type PlacementViewCallbacks = {
   readonly onSelectCell: (row: number, col: number) => void;
@@ -67,13 +68,15 @@ function renderCandidateList(
   if (candidates.length === 0) {
     return `<p class="muted small">Keine passenden Wörter für diesen Slot / Filter.</p>`;
   }
-  return `<div class="candidate-list">
+
+  const isV = orientation === 'V';
+  return `<div class="candidate-list ${isV ? 'candidate-grid-v' : ''}">
     ${candidates
       .map((cand) => {
         const isPlacedElsewhere = placedWordIds.has(cand.word.id) && !cand.isAlreadyPlacedHere;
         const cls = [
           'candidate-item',
-          orientation === 'H' ? 'is-h' : 'is-v',
+          isV ? 'is-v is-v-card' : 'is-h',
           cand.hasConflict ? 'is-conflict' : 'is-ok',
           cand.isAlreadyPlacedHere ? 'is-placed-here' : '',
           isPlacedElsewhere ? 'is-placed-elsewhere' : '',
@@ -92,9 +95,22 @@ function renderCandidateList(
           : isPlacedElsewhere
             ? `<span class="badge badge-warn">woanders</span>`
             : '';
+        const conflictText = cand.conflicts.map((c) => c.message).slice(0, 2).join(' · ');
         const conflictReason = cand.hasConflict
-          ? `<div class="candidate-conflict-msg">${esc(cand.conflicts.map((c) => c.message).slice(0, 2).join(' · '))}</div>`
+          ? `<div class="candidate-conflict-msg">${esc(conflictText)}</div>`
           : '';
+
+        if (isV) {
+          return `<button type="button" class="${cls}" data-cand-word="${esc(cand.word.id)}" data-cand-row="${cand.startRow}" data-cand-col="${cand.startCol}" title="${esc(cand.hasConflict ? conflictText : `${cand.word.text} (${cand.word.length}V)`)}">
+            ${renderWordGlyph(cand.word.text, 'V')}
+            <div class="v-cand-meta">
+              <span class="candidate-meta">${cand.word.length}V</span>
+              ${crossBadge}
+              ${cand.hasConflict ? '<span class="v-err-dot" aria-label="Konflikt">!</span>' : ''}
+              ${cand.isAlreadyPlacedHere ? '<span class="tag-dot is-ok">✓</span>' : ''}
+            </div>
+          </button>`;
+        }
 
         return `<button type="button" class="${cls}" data-cand-word="${esc(cand.word.id)}" data-cand-row="${cand.startRow}" data-cand-col="${cand.startCol}">
           <div class="candidate-top">
@@ -127,7 +143,6 @@ export function renderPlacementView(
   }
   const clusters = buildAnchorClusters(doc.setup.words, doc.links);
 
-  // Aktive Kandidaten für Zelle (H & V)
   const cellH = selectedCell ? getCellSlotOptions(doc, selectedCell[0], selectedCell[1], 'H', filter.pattern) : null;
   const cellV = selectedCell ? getCellSlotOptions(doc, selectedCell[0], selectedCell[1], 'V', filter.pattern) : null;
   const candidateLookup = new Map<string, PlacementCandidate>();
@@ -138,7 +153,6 @@ export function renderPlacementView(
     candidateLookup.set(`${c.word.id}@${c.startRow},${c.startCol}`, c);
   }
 
-  // Bereits in selektierter Zelle liegende Wörter
   const wordsInSelectedCell = selectedCell
     ? (evalState.letters[`${selectedCell[0]},${selectedCell[1]}`] ?? [])
     : [];
@@ -146,7 +160,7 @@ export function renderPlacementView(
   const victoryBannerHtml = victory.solved
     ? `<div class="victory-banner">
          <strong>🎉 Rätsel gelöst!</strong>
-         <span>Alle ${victory.totalH} waagerechten und ${victory.totalV} senkrechten Wörter sind konfliktfrei platziert.</span>
+         <span>Alle ${victory.totalH} horizontalen und ${victory.totalV} vertikalen Wörter sind konfliktfrei platziert.</span>
        </div>`
     : '';
 
@@ -198,7 +212,7 @@ export function renderPlacementView(
 
          <section class="slot-section is-h">
            <div class="slot-section-head">
-             <strong class="is-h-title">Waagerecht · Z${selectedCell[0] + 1}${cellH?.slotLength ? ` · Slot ${cellH.slotLength}er (ab S${(cellH.slotStart ?? 0) + 1})` : ' · frei'}</strong>
+             <strong class="is-h-title">Horizontal · Z${selectedCell[0] + 1}${cellH?.slotLength ? ` · Slot ${cellH.slotLength}er (ab S${(cellH.slotStart ?? 0) + 1})` : ' · frei'}</strong>
              ${cellH?.bubble ? `<button type="button" class="btn btn-ghost btn-xs" data-clear-line-btn="H:${selectedCell[0]}">Bubble ×</button>` : ''}
            </div>
            <div class="inline-bubble-row">${renderBubblePickerForLine(doc.bubbles, 'H', selectedCell[0], doc.lineBubbles.H[selectedCell[0]], state)}</div>
@@ -207,7 +221,7 @@ export function renderPlacementView(
 
          <section class="slot-section is-v">
            <div class="slot-section-head">
-             <strong class="is-v-title">Senkrecht · S${selectedCell[1] + 1}${cellV?.slotLength ? ` · Slot ${cellV.slotLength}er (ab Z${(cellV.slotStart ?? 0) + 1})` : ' · frei'}</strong>
+             <strong class="is-v-title">Vertikal · S${selectedCell[1] + 1}${cellV?.slotLength ? ` · Slot ${cellV.slotLength}er (ab Z${(cellV.slotStart ?? 0) + 1})` : ' · frei'}</strong>
              ${cellV?.bubble ? `<button type="button" class="btn btn-ghost btn-xs" data-clear-line-btn="V:${selectedCell[1]}">Bubble ×</button>` : ''}
            </div>
            <div class="inline-bubble-row">${renderBubblePickerForLine(doc.bubbles, 'V', selectedCell[1], doc.lineBubbles.V[selectedCell[1]], state)}</div>
@@ -245,9 +259,25 @@ export function renderPlacementView(
     const ap = placedIds.has(a.id) ? 1 : 0;
     const bp = placedIds.has(b.id) ? 1 : 0;
     if (ap !== bp) return ap - bp;
-    if (a.orientation !== b.orientation) return a.orientation.localeCompare(b.orientation);
     return a.length - b.length || a.text.localeCompare(b.text);
   });
+  const trayH = trayWords.filter((w) => w.orientation === 'H');
+  const trayV = trayWords.filter((w) => w.orientation === 'V');
+
+  const renderTrayWord = (w: WordEntry): string => {
+    const isPlaced = placedIds.has(w.id);
+    const isLinked = linkedIds.has(w.id);
+    const isV = w.orientation === 'V';
+    return `<div class="mini-word-chip ${isV ? 'is-v is-v-vertical' : 'is-h'} ${isPlaced ? 'is-placed' : ''} ${isLinked ? 'is-linked' : ''}" data-grid-word-drag="${esc(w.id)}" data-grid-word-orient="${w.orientation}" data-grid-word-text="${esc(w.text)}" title="Ins Gitter ziehen">
+      ${renderWordGlyph(w.text, w.orientation)}
+      <span class="muted small">${w.length}${w.orientation}</span>
+      ${
+        isV && (isLinked || isPlaced)
+          ? `<span class="v-tags-row">${isLinked ? '<span class="tag-dot">⛓</span>' : ''}${isPlaced ? '<span class="tag-dot is-ok">✓</span>' : ''}</span>`
+          : `${isLinked ? '<span class="tag-dot">⛓</span>' : ''}${isPlaced ? '<span class="tag-dot is-ok">✓</span>' : ''}`
+      }
+    </div>`;
+  };
 
   const wordsTabHtml = `<div class="tray-words-wrap">
     <div class="filter-row">
@@ -283,20 +313,22 @@ export function renderPlacementView(
         : ''
     }
 
-    <div class="tray-chip-grid">
-      ${trayWords
-        .map((w) => {
-          const isPlaced = placedIds.has(w.id);
-          const isLinked = linkedIds.has(w.id);
-          return `<div class="mini-word-chip ${w.orientation === 'H' ? 'is-h' : 'is-v'} ${isPlaced ? 'is-placed' : ''} ${isLinked ? 'is-linked' : ''}" data-grid-word-drag="${esc(w.id)}" data-grid-word-orient="${w.orientation}" data-grid-word-text="${esc(w.text)}" title="Ins Gitter ziehen">
-            <span>${esc(w.text)}</span>
-            <span class="muted small">${w.length}${w.orientation}</span>
-            ${isLinked ? '<span class="tag-dot">⛓</span>' : ''}
-            ${isPlaced ? '<span class="tag-dot is-ok">✓</span>' : ''}
-          </div>`;
-        })
-        .join('')}
-    </div>
+    ${
+      trayH.length > 0
+        ? `<div class="bank-section bank-section-h">
+             <span class="orient-badge is-h">Horizontal (${trayH.length})</span>
+             <div class="tray-chip-grid">${trayH.map(renderTrayWord).join('')}</div>
+           </div>`
+        : ''
+    }
+    ${
+      trayV.length > 0
+        ? `<div class="bank-section bank-section-v">
+             <span class="orient-badge is-v">Vertikal (${trayV.length})</span>
+             <div class="tray-chip-grid is-v-list">${trayV.map(renderTrayWord).join('')}</div>
+           </div>`
+        : ''
+    }
   </div>`;
 
   container.innerHTML = `<div class="workspace-grid placement-layout">
@@ -386,7 +418,6 @@ export function renderPlacementView(
 
   paintGrid();
 
-  // Tray-Tabs
   container.querySelectorAll<HTMLButtonElement>('[data-ptab]').forEach((btn) => {
     btn.addEventListener('click', () =>
       cb.onSetPlacementTab(btn.dataset['ptab'] as PlacementDrawerTab),
@@ -396,7 +427,6 @@ export function renderPlacementView(
   container.querySelector('#placement-clear-btn')?.addEventListener('click', cb.onClearAllPlacements);
   container.querySelector('#jump-to-constraints')?.addEventListener('click', cb.onGoConstraints);
 
-  // Filter im Zelle- / Wörter-Tab
   const bindPatternInput = (selector: string): void => {
     const inp = container.querySelector<HTMLInputElement>(selector);
     if (!inp) return;
@@ -419,7 +449,6 @@ export function renderPlacementView(
     );
   });
 
-  // Bubble auf Zeile/Spalte direkt per Klick zuweisen
   container.querySelectorAll<HTMLButtonElement>('[data-assign-line]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const [orient, idxStr, bId] = (btn.dataset['assignLine'] ?? '').split(':');
@@ -441,7 +470,6 @@ export function renderPlacementView(
     });
   });
 
-  // Kandidaten: Hover = Live-Ghost im Gitter, Klick = Platzierung inkl. Cluster!
   container.querySelectorAll<HTMLButtonElement>('[data-cand-word]').forEach((btn) => {
     const wordId = btn.dataset['candWord']!;
     const row = Number(btn.dataset['candRow'] ?? '0');
@@ -461,7 +489,6 @@ export function renderPlacementView(
     });
   });
 
-  // Platzierte Wörter in Zelle lösen
   container.querySelectorAll<HTMLButtonElement>('[data-remove-word]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const [wordId, includeStr] = (btn.dataset['removeWord'] ?? '').split(':');
@@ -469,7 +496,6 @@ export function renderPlacementView(
     });
   });
 
-  // Bubbles aus Tray auf Zeile/Spalte im Gitter ziehen
   const resolveBubbleDropLine = (
     orientation: Orientation,
     target: HTMLElement | null,
@@ -503,6 +529,14 @@ export function renderPlacementView(
       },
       '[data-line-drop], [data-cell-drop]',
       {
+        classifyTarget: (payload, target) => {
+          if (payload.kind !== 'bubble') return 'neutral';
+          const idx = resolveBubbleDropLine(payload.orientation, target);
+          if (idx === null) return 'invalid';
+          return evaluateBubbleOnLine(doc, bubble, payload.orientation, idx).length === 0
+            ? 'valid'
+            : 'invalid';
+        },
         onHover: (payload, target) => {
           if (payload.kind !== 'bubble') return;
           const idx = resolveBubbleDropLine(payload.orientation, target);
@@ -539,7 +573,6 @@ export function renderPlacementView(
     );
   });
 
-  // Wörter & Cluster aus Tray direkt ins Gitter ziehen
   container.querySelectorAll<HTMLElement>('[data-grid-word-drag]').forEach((el) => {
     const wordId = el.dataset['gridWordDrag']!;
     const orientation = el.dataset['gridWordOrient'] as Orientation;

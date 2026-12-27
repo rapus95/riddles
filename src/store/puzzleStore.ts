@@ -11,7 +11,7 @@ import {
   type AppStep,
   type CombinatoricsBubble,
   type Orientation,
-  type PendingCrossPicker,
+  type PendingAlignDialog,
   type PlacedWord,
   type PuzzleDocument,
   type PuzzleSetup,
@@ -29,7 +29,7 @@ export type StoreState = {
   readonly step: AppStep;
   readonly selectedCell: readonly [number, number] | null;
   readonly activeBubbleId: string | null;
-  readonly pendingCrossPicker: PendingCrossPicker | null;
+  readonly pendingAlignDialog: PendingAlignDialog | null;
   readonly filter: WordFilter;
   readonly setupToolMode: SetupToolMode;
   readonly placementTab: PlacementDrawerTab;
@@ -70,7 +70,7 @@ export function createInitialStore(setup?: PuzzleSetup): StoreState {
     step: 'setup',
     selectedCell: null,
     activeBubbleId: null,
-    pendingCrossPicker: null,
+    pendingAlignDialog: null,
     filter: {
       orientation: 'all',
       lengths: [],
@@ -86,7 +86,7 @@ export function createInitialStore(setup?: PuzzleSetup): StoreState {
 }
 
 export function setStep(state: StoreState, step: AppStep): StoreState {
-  return { ...state, step, pendingCrossPicker: null, linkSourceWordId: null };
+  return { ...state, step, pendingAlignDialog: null, linkSourceWordId: null };
 }
 
 export function setSetupToolMode(state: StoreState, mode: SetupToolMode): StoreState {
@@ -120,11 +120,17 @@ export function setConstraintsSubTab(
   return { ...state, constraintsSubTab: subTab };
 }
 
-export function setPendingCrossPicker(
+export function openAlignDialog(
   state: StoreState,
-  picker: PendingCrossPicker | null,
+  pieceAWordId: string,
+  pieceBWordId: string,
 ): StoreState {
-  return { ...state, pendingCrossPicker: picker };
+  const pendingAlignDialog: PendingAlignDialog = { pieceAWordId, pieceBWordId };
+  return { ...state, pendingAlignDialog, linkSourceWordId: null };
+}
+
+export function closeAlignDialog(state: StoreState): StoreState {
+  return { ...state, pendingAlignDialog: null };
 }
 
 export function setLinkSourceWordId(state: StoreState, wordId: string | null): StoreState {
@@ -274,7 +280,7 @@ export function loadPresetSetup(state: StoreState, setup: PuzzleSetup): StoreSta
   return commitDoc(state, createDocumentFromSetup(setup), {
     selectedCell: null,
     activeBubbleId: null,
-    pendingCrossPicker: null,
+    pendingAlignDialog: null,
     linkSourceWordId: null,
     notice: `Preset geladen: ${setup.name}`,
   });
@@ -417,6 +423,39 @@ export function deleteBubble(state: StoreState, bubbleId: string): StoreState {
   );
 }
 
+export function mergeBubbles(
+  state: StoreState,
+  sourceBubbleId: string,
+  targetBubbleId: string,
+): StoreState {
+  if (sourceBubbleId === targetBubbleId) return state;
+  const src = state.doc.bubbles.find((b) => b.id === sourceBubbleId);
+  const target = state.doc.bubbles.find((b) => b.id === targetBubbleId);
+  if (!src || !target) return state;
+  if (src.orientation !== target.orientation) return state;
+
+  const bubbles = state.doc.bubbles
+    .filter((b) => b.id !== sourceBubbleId)
+    .map((b) =>
+      b.id === targetBubbleId ? { ...b, slots: [...b.slots, ...src.slots] } : b,
+    );
+
+  const nextH: Record<number, string> = {};
+  for (const [k, v] of Object.entries(state.doc.lineBubbles.H)) {
+    nextH[Number(k)] = v === sourceBubbleId ? targetBubbleId : v;
+  }
+  const nextV: Record<number, string> = {};
+  for (const [k, v] of Object.entries(state.doc.lineBubbles.V)) {
+    nextV[Number(k)] = v === sourceBubbleId ? targetBubbleId : v;
+  }
+
+  return commitDoc(
+    state,
+    { ...state.doc, bubbles, lineBubbles: { H: nextH, V: nextV } },
+    { activeBubbleId: targetBubbleId },
+  );
+}
+
 export function addWordLink(
   state: StoreState,
   hWordId: string,
@@ -426,13 +465,13 @@ export function addWordLink(
 ): StoreState {
   const id = makeWordLinkId(hWordId, vWordId, hIndex, vIndex);
   if (state.doc.links.some((l) => l.id === id)) {
-    return { ...state, pendingCrossPicker: null, linkSourceWordId: null };
+    return { ...state, pendingAlignDialog: null, linkSourceWordId: null };
   }
   const link: WordLink = { id, hWordId, vWordId, hIndex, vIndex };
   return commitDoc(
     state,
     { ...state.doc, links: [...state.doc.links, link] },
-    { pendingCrossPicker: null, linkSourceWordId: null },
+    { pendingAlignDialog: null, linkSourceWordId: null },
   );
 }
 

@@ -9,7 +9,7 @@ Lokale, offline-fähige PWA zum **eigenständigen** Lösen von Schweizer Rätsel
 
 1. **Grid Setup**
    - Gittergröße (`Zeilen × Spalten`) anpassen, Kanten zwischen zwei Zellen per Klick als Begrenzungsstrich toggeln, Zellmitte anklicken + Buchstabe tippen (`A–Z`, `Backspace`, Pfeiltasten) für rote Fixbuchstaben.
-   - Wortlisten für **Waagerecht (H)** und **Senkrecht (V)** einfügen (trennt automatisch an `-`, `–`, `—`, `,`, `;` und Zeilenumbrüchen).
+   - Wortlisten für **Horizontal (H)** und **Vertikal (V)** einfügen (trennt automatisch an `-`, `–`, `—`, `,`, `;` und Zeilenumbrüchen).
    - Live-Checksummen (`Gitterfelder` vs. `ΣH` vs. `ΣV`), Längen-Histogramme und **Buchstaben-Multiset-Bilanz** gegen Tippfehler.
    - Eingebaute Vorlagen: *Zeitungs-Rätsel #168 (12×14)*, *Mini-Demo (4×4)*, *Leeres Rätsel*.
 

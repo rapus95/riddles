@@ -1,15 +1,20 @@
 import type { Orientation } from '../model/types.ts';
 
+export type DragTargetState = 'valid' | 'invalid' | 'neutral';
+
 export type DragPayload =
   | { readonly kind: 'length-group'; readonly orientation: Orientation; readonly length: number; readonly label: string }
+  | { readonly kind: 'composed-bubble'; readonly bubbleId: string; readonly orientation: Orientation; readonly slots: readonly number[]; readonly label: string }
   | { readonly kind: 'bubble-slot'; readonly bubbleId: string; readonly slotIndex: number; readonly length: number; readonly label: string }
   | { readonly kind: 'word'; readonly wordId: string; readonly orientation: Orientation; readonly text: string; readonly label: string }
+  | { readonly kind: 'cluster'; readonly anchorWordId: string; readonly label: string }
   | { readonly kind: 'bubble'; readonly bubbleId: string; readonly orientation: Orientation; readonly slots: readonly number[]; readonly label: string };
 
 export type DragHandlers = {
   readonly onStart?: (payload: DragPayload) => void;
-  readonly onHover?: (payload: DragPayload, target: HTMLElement | null) => void;
-  readonly onDrop?: (payload: DragPayload, target: HTMLElement | null) => void;
+  readonly classifyTarget?: (payload: DragPayload, target: HTMLElement) => DragTargetState;
+  readonly onHover?: (payload: DragPayload, target: HTMLElement | null, state: DragTargetState) => void;
+  readonly onDrop?: (payload: DragPayload, target: HTMLElement | null, state: DragTargetState) => void;
   readonly onCancel?: (payload: DragPayload) => void;
 };
 
@@ -21,15 +26,18 @@ export function shouldSuppressClick(): boolean {
   return Date.now() < suppressNextClickUntil;
 }
 
+function clearTargetClasses(el: HTMLElement | null): void {
+  if (!el) return;
+  el.classList.remove('is-drop-hover', 'is-drop-valid', 'is-drop-invalid');
+}
+
 function removeGhost(): void {
   if (activeGhost) {
     activeGhost.remove();
     activeGhost = null;
   }
-  if (currentHoverEl) {
-    currentHoverEl.classList.remove('is-drop-hover');
-    currentHoverEl = null;
-  }
+  clearTargetClasses(currentHoverEl);
+  currentHoverEl = null;
 }
 
 function findDropTarget(x: number, y: number, selector: string): HTMLElement | null {
@@ -52,7 +60,6 @@ export function bindPointerDrag(
 ): void {
   element.addEventListener('pointerdown', (ev) => {
     if (ev.button !== 0 && ev.pointerType === 'mouse') return;
-    // Ignoriere Klicks auf verschachtelte Buttons/Inputs im Handle-Container
     const target = ev.target as HTMLElement | null;
     if (target && target !== element && target.closest('button, input, textarea, select')) {
       return;
@@ -62,6 +69,7 @@ export function bindPointerDrag(
     const startY = ev.clientY;
     let dragging = false;
     let lastTarget: HTMLElement | null = null;
+    let lastState: DragTargetState = 'neutral';
 
     const cleanup = (): void => {
       window.removeEventListener('pointermove', onMove);
@@ -80,7 +88,12 @@ export function bindPointerDrag(
         element.classList.add('is-dragging-src');
         const ghost = document.createElement('div');
         ghost.className = `drag-ghost drag-kind-${payload.kind}`;
-        if (payload.kind === 'word' || payload.kind === 'bubble' || payload.kind === 'length-group') {
+        if (
+          payload.kind === 'word' ||
+          payload.kind === 'bubble' ||
+          payload.kind === 'length-group' ||
+          payload.kind === 'composed-bubble'
+        ) {
           ghost.classList.add(payload.orientation === 'H' ? 'is-h' : 'is-v');
         }
         ghost.textContent = payload.label;
@@ -97,12 +110,25 @@ export function bindPointerDrag(
       }
 
       const dropEl = findDropTarget(moveEv.clientX, moveEv.clientY, dropSelector);
-      if (dropEl !== lastTarget) {
-        if (lastTarget) lastTarget.classList.remove('is-drop-hover');
+      const nextState: DragTargetState = dropEl
+        ? (handlers.classifyTarget?.(payload, dropEl) ?? 'valid')
+        : 'neutral';
+
+      if (dropEl !== lastTarget || nextState !== lastState) {
+        if (lastTarget && lastTarget !== dropEl) clearTargetClasses(lastTarget);
+        if (dropEl) {
+          clearTargetClasses(dropEl);
+          if (nextState === 'valid') dropEl.classList.add('is-drop-valid');
+          else if (nextState === 'invalid') dropEl.classList.add('is-drop-invalid');
+          else dropEl.classList.add('is-drop-hover');
+        }
+        if (activeGhost) {
+          activeGhost.classList.toggle('is-ghost-invalid', nextState === 'invalid');
+        }
         lastTarget = dropEl;
+        lastState = nextState;
         currentHoverEl = dropEl;
-        if (dropEl) dropEl.classList.add('is-drop-hover');
-        handlers.onHover?.(payload, dropEl);
+        handlers.onHover?.(payload, dropEl, nextState);
       }
     };
 
@@ -113,8 +139,11 @@ export function bindPointerDrag(
       }
       suppressNextClickUntil = Date.now() + 180;
       const dropEl = findDropTarget(upEv.clientX, upEv.clientY, dropSelector);
+      const finalState: DragTargetState = dropEl
+        ? (handlers.classifyTarget?.(payload, dropEl) ?? 'valid')
+        : 'neutral';
       cleanup();
-      handlers.onDrop?.(payload, dropEl);
+      handlers.onDrop?.(payload, dropEl, finalState);
     };
 
     const onCancel = (): void => {

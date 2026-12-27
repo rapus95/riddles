@@ -45,4 +45,18 @@ describe('architecture invariants', () => {
       expect(content, `CRLF detected in ${path.relative(projectRoot, file)}`).not.toContain('\r\n');
     }
   });
+
+  it('uses Horizontal/Vertikal consistently without Waagerecht/Waagrecht/Senkrecht in src/ or README.md', () => {
+    const files = [
+      ...listTsFiles(path.join(projectRoot, 'src')),
+      path.join(projectRoot, 'README.md'),
+    ];
+    for (const file of files) {
+      const content = fs.readFileSync(file, 'utf8');
+      expect(
+        content,
+        `forbidden orientation term in ${path.relative(projectRoot, file)}`,
+      ).not.toMatch(/waagerecht|waagrecht|senkrecht/i);
+    }
+  });
 });

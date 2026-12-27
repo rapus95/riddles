@@ -1,4 +1,7 @@
 import type {
+  AlignPiece,
+  AlignPieceCell,
+  AlignmentValidation,
   AnchorCluster,
   ClusterMember,
   PlacedWord,
@@ -137,6 +140,37 @@ export function buildAnchorClusters(
     }
 
     members.sort((a, b) => a.wordId.localeCompare(b.wordId));
+
+    // Sekundäre 2D-Zellen-Prüfung (Überlappung gleicher Richtung / widersprüchlicher Buchstabe)
+    if (isConsistent) {
+      const cellMap = new Map<string, { readonly letter: string; readonly orientation: 'H' | 'V'; readonly text: string }[]>();
+      outer: for (const m of members) {
+        const w = wordMap.get(m.wordId);
+        if (!w) continue;
+        for (let i = 0; i < w.text.length; i += 1) {
+          const r = m.orientation === 'H' ? m.relRow : m.relRow + i;
+          const c = m.orientation === 'H' ? m.relCol + i : m.relCol;
+          const k = `${r},${c}`;
+          const letter = w.text[i] ?? '';
+          const prevList = cellMap.get(k) ?? [];
+          for (const prev of prevList) {
+            if (prev.orientation === m.orientation) {
+              isConsistent = false;
+              inconsistencyReason = `Überlappung gleicher Richtung zwischen ${prev.text} und ${w.text}`;
+              break outer;
+            }
+            if (prev.letter !== letter) {
+              isConsistent = false;
+              inconsistencyReason = `Buchstaben-Konflikt (${prev.letter} ≠ ${letter}) zwischen ${prev.text} und ${w.text}`;
+              break outer;
+            }
+          }
+          prevList.push({ letter, orientation: m.orientation, text: w.text });
+          cellMap.set(k, prevList);
+        }
+      }
+    }
+
     const sortedLinkIds = Array.from(linkIds).sort();
     const id = `cluster:${members.map((m) => m.wordId).join('|')}`;
 
@@ -188,4 +222,179 @@ export function projectClusterPlacement(
     row: baseRow + m.relRow,
     col: baseCol + m.relCol,
   }));
+}
+
+export function buildAlignPiece(
+  words: readonly WordEntry[],
+  links: readonly WordLink[],
+  wordId: string,
+): AlignPiece {
+  const wordMap = new Map<string, WordEntry>();
+  for (const w of words) wordMap.set(w.id, w);
+
+  const clusters = buildAnchorClusters(words, links);
+  const cluster = getClusterForWord(wordId, clusters);
+
+  const members: readonly ClusterMember[] = cluster
+    ? cluster.members
+    : (() => {
+        const w = wordMap.get(wordId);
+        if (!w) return [];
+        return [{ wordId: w.id, orientation: w.orientation, relRow: 0, relCol: 0 }];
+      })();
+
+  if (members.length === 0) {
+    return { id: wordId, label: wordId, rows: 0, cols: 0, wordIds: [], cells: [] };
+  }
+
+  let maxR = 0;
+  let maxC = 0;
+  const cellMap = new Map<string, {
+    relRow: number;
+    relCol: number;
+    letter: string;
+    hWordId?: string;
+    hIndex?: number;
+    vWordId?: string;
+    vIndex?: number;
+  }>();
+
+  for (const m of members) {
+    const w = wordMap.get(m.wordId);
+    if (!w) continue;
+    for (let i = 0; i < w.text.length; i += 1) {
+      const r = m.orientation === 'H' ? m.relRow : m.relRow + i;
+      const c = m.orientation === 'H' ? m.relCol + i : m.relCol;
+      if (r > maxR) maxR = r;
+      if (c > maxC) maxC = c;
+      const k = `${r},${c}`;
+      const existing = cellMap.get(k);
+      if (!existing) {
+        cellMap.set(k, {
+          relRow: r,
+          relCol: c,
+          letter: w.text[i] ?? '',
+          ...(m.orientation === 'H'
+            ? { hWordId: w.id, hIndex: i }
+            : { vWordId: w.id, vIndex: i }),
+        });
+      } else {
+        if (m.orientation === 'H') {
+          existing.hWordId = w.id;
+          existing.hIndex = i;
+        } else {
+          existing.vWordId = w.id;
+          existing.vIndex = i;
+        }
+      }
+    }
+  }
+
+  const cells: AlignPieceCell[] = Array.from(cellMap.values()).sort(
+    (a, b) => a.relRow - b.relRow || a.relCol - b.relCol,
+  );
+  const wordIds = members.map((m) => m.wordId);
+  const label = members
+    .map((m) => wordMap.get(m.wordId)?.text ?? m.wordId)
+    .join(' × ');
+
+  return {
+    id: cluster ? cluster.id : wordId,
+    label,
+    rows: maxR + 1,
+    cols: maxC + 1,
+    wordIds,
+    cells,
+  };
+}
+
+function canCellsCross(cellA: AlignPieceCell, cellB: AlignPieceCell): {
+  readonly ok: true;
+  readonly hWordId: string;
+  readonly vWordId: string;
+  readonly hIndex: number;
+  readonly vIndex: number;
+  readonly letter: string;
+} | { readonly ok: false; readonly reason: string } {
+  if (cellA.letter !== cellB.letter) {
+    return { ok: false, reason: `${cellA.letter} ≠ ${cellB.letter}` };
+  }
+  if (cellA.hWordId !== undefined && cellA.hIndex !== undefined && cellB.vWordId !== undefined && cellB.vIndex !== undefined) {
+    return {
+      ok: true,
+      hWordId: cellA.hWordId,
+      vWordId: cellB.vWordId,
+      hIndex: cellA.hIndex,
+      vIndex: cellB.vIndex,
+      letter: cellA.letter,
+    };
+  }
+  if (cellA.vWordId !== undefined && cellA.vIndex !== undefined && cellB.hWordId !== undefined && cellB.hIndex !== undefined) {
+    return {
+      ok: true,
+      hWordId: cellB.hWordId,
+      vWordId: cellA.vWordId,
+      hIndex: cellB.hIndex,
+      vIndex: cellA.vIndex,
+      letter: cellA.letter,
+    };
+  }
+  return { ok: false, reason: 'Gleiche Richtung (nur H × V)' };
+}
+
+export function hasAnyPossibleAlignment(
+  pieceA: AlignPiece,
+  pieceB: AlignPiece,
+): boolean {
+  if (pieceA.id === pieceB.id) return false;
+  for (const a of pieceA.cells) {
+    for (const b of pieceB.cells) {
+      if (canCellsCross(a, b).ok) return true;
+    }
+  }
+  return false;
+}
+
+export function validateAlignmentDrop(
+  words: readonly WordEntry[],
+  existingLinks: readonly WordLink[],
+  cellA: AlignPieceCell,
+  cellB: AlignPieceCell,
+): AlignmentValidation {
+  const pair = canCellsCross(cellA, cellB);
+  if (!pair.ok) {
+    return pair;
+  }
+
+  const id = makeWordLinkId(pair.hWordId, pair.vWordId, pair.hIndex, pair.vIndex);
+  const testLink: WordLink = {
+    id,
+    hWordId: pair.hWordId,
+    vWordId: pair.vWordId,
+    hIndex: pair.hIndex,
+    vIndex: pair.vIndex,
+  };
+  const nextLinks = existingLinks.some((l) => l.id === id)
+    ? existingLinks
+    : [...existingLinks, testLink];
+
+  const clusters = buildAnchorClusters(words, nextLinks);
+  const merged = getClusterForWord(pair.hWordId, clusters);
+  if (merged && !merged.isConsistent) {
+    return {
+      ok: false,
+      reason: merged.inconsistencyReason ?? 'Kollision im Anker-Cluster',
+    };
+  }
+
+  return {
+    ok: true,
+    link: {
+      hWordId: pair.hWordId,
+      vWordId: pair.vWordId,
+      hIndex: pair.hIndex,
+      vIndex: pair.vIndex,
+      letter: pair.letter,
+    },
+  };
 }
