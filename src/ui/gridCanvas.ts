@@ -3,6 +3,7 @@ import {
   cellKey,
   lineKey,
   type CellKey,
+  type ClaimCertainty,
   type Orientation,
   type PlacementCandidate,
   type PuzzleDocument,
@@ -22,7 +23,13 @@ export type GridRenderOptions = {
   readonly onLineHeaderClick?: (orientation: Orientation, index: number) => void;
   readonly onClearLineBubble?: (orientation: Orientation, index: number) => void;
   readonly onRotateLineBubble?: (bubbleId: string) => void;
-  readonly onStartWordDrag?: (cellEl: HTMLElement, wordId: string, orientation: Orientation, text: string) => void;
+  readonly onStartWordDrag?: (
+    cellEl: HTMLElement,
+    wordId: string,
+    orientation: Orientation,
+    text: string,
+    grabOffset: number,
+  ) => void;
 };
 
 export function renderGridCanvas(
@@ -36,11 +43,10 @@ export function renderGridCanvas(
   const evalState = evaluateGridState(doc);
   const wordMap = new Map(doc.setup.words.map((w) => [w.id, w]));
 
-  // Slot-Grenzen aus zugewiesenen Bubbles berechnen
   const bubbleVDividers = new Set<CellKey>();
   const bubbleHDividers = new Set<CellKey>();
-  const hBubbleByRow = new Map<number, { readonly id: string; readonly label: string; readonly conflict: boolean }>();
-  const vBubbleByCol = new Map<number, { readonly id: string; readonly label: string; readonly conflict: boolean }>();
+  const hBubbleByRow = new Map<number, { readonly id: string; readonly label: string; readonly conflict: boolean; readonly certainty: ClaimCertainty }>();
+  const vBubbleByCol = new Map<number, { readonly id: string; readonly label: string; readonly conflict: boolean; readonly certainty: ClaimCertainty }>();
 
   if (options.mode === 'placement') {
     for (const [rStr, bId] of Object.entries(doc.lineBubbles.H)) {
@@ -48,7 +54,8 @@ export function renderGridCanvas(
       const b = doc.bubbles.find((x) => x.id === bId);
       if (!b) continue;
       const conflict = evaluateBubbleOnLine(doc, b, 'H', r).length > 0;
-      hBubbleByRow.set(r, { id: b.id, label: b.slots.join('+'), conflict });
+      const certainty: ClaimCertainty = doc.lineBubbleCertainty?.H[r] ?? 'assumption';
+      hBubbleByRow.set(r, { id: b.id, label: b.slots.join('+'), conflict, certainty });
       const slots = getBubbleSlots(b);
       for (let i = 0; i < slots.length - 1; i += 1) {
         const end = slots[i]!.end;
@@ -60,7 +67,8 @@ export function renderGridCanvas(
       const b = doc.bubbles.find((x) => x.id === bId);
       if (!b) continue;
       const conflict = evaluateBubbleOnLine(doc, b, 'V', c).length > 0;
-      vBubbleByCol.set(c, { id: b.id, label: b.slots.join('+'), conflict });
+      const certainty: ClaimCertainty = doc.lineBubbleCertainty?.V[c] ?? 'assumption';
+      vBubbleByCol.set(c, { id: b.id, label: b.slots.join('+'), conflict, certainty });
       const slots = getBubbleSlots(b);
       for (let i = 0; i < slots.length - 1; i += 1) {
         const end = slots[i]!.end;
@@ -69,14 +77,28 @@ export function renderGridCanvas(
     }
   }
 
-  // Wortenden aus platzierten Wörtern als subtile Begrenzungslinien
   const wordEndV = new Set<CellKey>();
   const wordEndH = new Set<CellKey>();
-  const primaryWordAtCell = new Map<CellKey, { readonly wordId: string; readonly orientation: Orientation; readonly text: string }>();
+  const primaryWordAtCell = new Map<
+    CellKey,
+    {
+      readonly wordId: string;
+      readonly orientation: Orientation;
+      readonly text: string;
+      readonly grabOffset: number;
+    }
+  >();
+  const cellCertainty = new Map<CellKey, ClaimCertainty>();
+
   if (options.mode === 'placement') {
+    const rankCert = (c: ClaimCertainty): number =>
+      c === 'fact' ? 2 : c === 'backtracking' ? 1 : 0;
+
     for (const p of doc.placements) {
       const w = wordMap.get(p.wordId);
       if (!w) continue;
+      const cert: ClaimCertainty = p.certainty ?? 'assumption';
+
       if (w.orientation === 'H') {
         const endCol = p.col + w.length - 1;
         if (endCol >= 0 && endCol < cols - 1 && p.row >= 0 && p.row < rows) {
@@ -88,8 +110,15 @@ export function renderGridCanvas(
         for (let i = 0; i < w.length; i += 1) {
           const k = cellKey(p.row, p.col + i);
           if (!primaryWordAtCell.has(k)) {
-            primaryWordAtCell.set(k, { wordId: w.id, orientation: 'H', text: w.text });
+            primaryWordAtCell.set(k, {
+              wordId: w.id,
+              orientation: 'H',
+              text: w.text,
+              grabOffset: i,
+            });
           }
+          const prevCert = cellCertainty.get(k);
+          if (!prevCert || rankCert(cert) > rankCert(prevCert)) cellCertainty.set(k, cert);
         }
       } else {
         const endRow = p.row + w.length - 1;
@@ -102,21 +131,30 @@ export function renderGridCanvas(
         for (let i = 0; i < w.length; i += 1) {
           const k = cellKey(p.row + i, p.col);
           if (!primaryWordAtCell.has(k)) {
-            primaryWordAtCell.set(k, { wordId: w.id, orientation: 'V', text: w.text });
+            primaryWordAtCell.set(k, {
+              wordId: w.id,
+              orientation: 'V',
+              text: w.text,
+              grabOffset: i,
+            });
           }
+          const prevCert = cellCertainty.get(k);
+          if (!prevCert || rankCert(cert) > rankCert(prevCert)) cellCertainty.set(k, cert);
         }
       }
     }
   }
 
-  // Ghost-Vorschau aus Kandidaten-Hover oder Drag
-  const ghostMap = new Map<CellKey, { readonly letter: string; readonly conflict: boolean }>();
+  const ghostMap = new Map<CellKey, { readonly letter: string; readonly severity: 'none' | 'soft' | 'hard' }>();
   if (options.ghostCandidate) {
-    const conflictCells = new Set<CellKey>();
+    const conflictCells = new Map<CellKey, 'soft' | 'hard'>();
     for (const c of options.ghostCandidate.conflicts) {
-      for (const k of c.cells) conflictCells.add(k);
+      const sev = c.severity ?? 'hard';
+      for (const k of c.cells) {
+        if (conflictCells.get(k) !== 'hard') conflictCells.set(k, sev);
+      }
     }
-    const wholeConflict = options.ghostCandidate.hasConflict;
+    const wholeSev = options.ghostCandidate.severity;
     for (const cp of options.ghostCandidate.clusterPlacements) {
       const w = wordMap.get(cp.wordId);
       if (!w) continue;
@@ -125,15 +163,12 @@ export function renderGridCanvas(
         const c = w.orientation === 'H' ? cp.col + i : cp.col;
         if (r < 0 || r >= rows || c < 0 || c >= cols) continue;
         const k = cellKey(r, c);
-        ghostMap.set(k, {
-          letter: w.text[i] ?? '',
-          conflict: conflictCells.has(k) || wholeConflict,
-        });
+        const cellSev = conflictCells.get(k) ?? wholeSev;
+        ghostMap.set(k, { letter: w.text[i] ?? '', severity: cellSev });
       }
     }
   }
 
-  // Aktiver Slot (wenn Zelle in Placement selektiert und Zeile/Spalte Bubble hat)
   const activeSlotCells = new Set<CellKey>();
   if (options.mode === 'placement' && options.selectedCell) {
     const [sr, sc] = options.selectedCell;
@@ -170,9 +205,10 @@ export function renderGridCanvas(
           ? 'is-drop-conflict'
           : 'is-drop-ok'
         : '';
-    const conflictCls = bInfo?.conflict ? 'is-conflict' : evalState.conflictLineKeys.has(lineKey('V', c)) ? 'is-conflict' : '';
+    const conflictCls = bInfo?.conflict || evalState.conflictLineKeys.has(lineKey('V', c)) ? 'is-conflict' : '';
+    const certCls = bInfo ? `is-cert-${bInfo.certainty}` : '';
     const bubbleHtml = bInfo
-      ? `<span class="header-bubble-chip is-v ${conflictCls}" title="Spalte ${c + 1}: ${esc(bInfo.label)}">
+      ? `<span class="header-bubble-chip is-v ${conflictCls} ${certCls}" title="Spalte ${c + 1}: ${esc(bInfo.label)} (${bInfo.certainty})">
            <span>${esc(bInfo.label)}</span>
            <button type="button" class="chip-mini-btn" data-rotate-bubble="${esc(bInfo.id)}" title="Slots rotieren">↻</button>
            <button type="button" class="chip-mini-btn" data-clear-line="V:${c}" title="Bubble entfernen">×</button>
@@ -195,12 +231,13 @@ export function renderGridCanvas(
           ? 'is-drop-conflict'
           : 'is-drop-ok'
         : '';
-    const conflictCls = bInfo?.conflict ? 'is-conflict' : evalState.conflictLineKeys.has(lineKey('H', r)) ? 'is-conflict' : '';
+    const conflictCls = bInfo?.conflict || evalState.conflictLineKeys.has(lineKey('H', r)) ? 'is-conflict' : '';
+    const certCls = bInfo ? `is-cert-${bInfo.certainty}` : '';
     const rowHead = `<div class="grid-row-head ${hl} ${conflictCls}" data-line-drop="H:${r}" data-line-head="H:${r}">
       <span class="head-idx">Z${r + 1}</span>
       ${
         bInfo
-          ? `<span class="header-bubble-chip is-h ${conflictCls}" title="Zeile ${r + 1}: ${esc(bInfo.label)}">
+          ? `<span class="header-bubble-chip is-h ${conflictCls} ${certCls}" title="Zeile ${r + 1}: ${esc(bInfo.label)} (${bInfo.certainty})">
                <span>${esc(bInfo.label)}</span>
                <button type="button" class="chip-mini-btn" data-rotate-bubble="${esc(bInfo.id)}" title="Slots rotieren">↻</button>
                <button type="button" class="chip-mini-btn" data-clear-line="H:${r}" title="Bubble entfernen">×</button>
@@ -219,6 +256,7 @@ export function renderGridCanvas(
       const isInSlot = activeSlotCells.has(k);
       const hasH = placedEntries.some((e) => e.orientation === 'H');
       const hasV = placedEntries.some((e) => e.orientation === 'V');
+      const cert = cellCertainty.get(k);
 
       const classes = ['grid-cell'];
       if (isSelected) classes.push('is-selected');
@@ -228,7 +266,14 @@ export function renderGridCanvas(
       if (hasH && hasV) classes.push('is-covered-both');
       else if (hasH) classes.push('is-covered-h');
       else if (hasV) classes.push('is-covered-v');
-      if (ghost) classes.push(ghost.conflict ? 'is-ghost-conflict' : 'is-ghost-ok');
+      if (cert === 'fact') classes.push('is-cell-fact');
+      else if (cert === 'backtracking') classes.push('is-cell-backtrack');
+
+      if (ghost) {
+        if (ghost.severity === 'hard') classes.push('is-ghost-hard');
+        else if (ghost.severity === 'soft') classes.push('is-ghost-conflict');
+        else classes.push('is-ghost-ok');
+      }
 
       if (vBarrierSet.has(k)) classes.push('barrier-r');
       else if (wordEndV.has(k)) classes.push('word-end-r');
@@ -247,13 +292,10 @@ export function renderGridCanvas(
         }
       }
 
-      const displayLetter = ghost
-        ? ghost.letter
-        : placedEntries[0]?.letter ?? fixed ?? '';
-
+      const displayLetter = ghost ? ghost.letter : placedEntries[0]?.letter ?? fixed ?? '';
       const primary = primaryWordAtCell.get(k);
       const wordAttr = primary
-        ? `data-placed-word="${esc(primary.wordId)}" data-placed-orient="${primary.orientation}" data-placed-text="${esc(primary.text)}"`
+        ? `data-placed-word="${esc(primary.wordId)}" data-placed-orient="${primary.orientation}" data-placed-text="${esc(primary.text)}" data-placed-offset="${primary.grabOffset}"`
         : '';
 
       const vEdgeHtml =
@@ -266,10 +308,11 @@ export function renderGridCanvas(
           : '';
 
       const conflictDot = hasConflict ? `<span class="cell-conflict-dot" title="Konflikt">!</span>` : '';
+      const btDot = !hasConflict && cert === 'backtracking' ? `<span class="cell-bt-dot" title="Backtracking">⚑</span>` : '';
 
       return `<div class="${classes.join(' ')}" data-cell="${r},${c}" data-cell-drop="${r},${c}" data-line-drop-row="${r}" data-line-drop-col="${c}" ${wordAttr}>
         <span class="cell-letter">${esc(displayLetter)}</span>
-        ${conflictDot}
+        ${conflictDot}${btDot}
         ${vEdgeHtml}
         ${hEdgeHtml}
       </div>`;
@@ -286,7 +329,6 @@ export function renderGridCanvas(
     </div>
   </div>`;
 
-  // Event-Binding
   container.querySelectorAll<HTMLElement>('[data-cell]').forEach((cellEl) => {
     const raw = cellEl.dataset['cell'] ?? '0,0';
     const [r, c] = raw.split(',').map(Number);
@@ -299,8 +341,9 @@ export function renderGridCanvas(
       const wId = cellEl.dataset['placedWord'];
       const wOrient = cellEl.dataset['placedOrient'] as Orientation | undefined;
       const wText = cellEl.dataset['placedText'];
+      const grabOffset = Number(cellEl.dataset['placedOffset'] ?? '0');
       if (wId && wOrient && wText) {
-        options.onStartWordDrag(cellEl, wId, wOrient, wText);
+        options.onStartWordDrag(cellEl, wId, wOrient, wText, grabOffset);
       }
     }
   });

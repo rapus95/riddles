@@ -9,7 +9,11 @@ import { createDocumentFromSetup, createPreset168 } from '../model/presets.ts';
 import {
   cellKey,
   type AppStep,
+  type BranchSnapshot,
+  type ClaimCertainty,
+  type BubbleScenario,
   type CombinatoricsBubble,
+  type LineBubbleCertainties,
   type Orientation,
   type PendingAlignDialog,
   type PlacedWord,
@@ -34,7 +38,15 @@ export type StoreState = {
   readonly setupToolMode: SetupToolMode;
   readonly placementTab: PlacementDrawerTab;
   readonly linkSourceWordId: string | null;
-  readonly constraintsSubTab: 'bubbles' | 'crosses';
+  readonly claimMode: ClaimCertainty;
+  readonly branchSnapshot: BranchSnapshot | null;
+  readonly verticalWordLayout: boolean;
+  readonly crossToggleLetters: readonly string[];
+  readonly crossToggleLengths: readonly number[];
+  readonly cellCharPosH: number | null;
+  readonly cellCharPosV: number | null;
+  readonly activeScenarioIdH: string | null;
+  readonly activeScenarioIdV: string | null;
   readonly notice: string | null;
 };
 
@@ -80,7 +92,15 @@ export function createInitialStore(setup?: PuzzleSetup): StoreState {
     setupToolMode: 'auto',
     placementTab: 'cell',
     linkSourceWordId: null,
-    constraintsSubTab: 'bubbles',
+    claimMode: 'assumption',
+    branchSnapshot: null,
+    verticalWordLayout: false,
+    crossToggleLetters: [],
+    crossToggleLengths: [],
+    cellCharPosH: null,
+    cellCharPosV: null,
+    activeScenarioIdH: null,
+    activeScenarioIdV: null,
     notice: null,
   };
 }
@@ -98,9 +118,12 @@ export function setSelectedCell(
   cell: readonly [number, number] | null,
   openCellTab = true,
 ): StoreState {
+  const changed =
+    state.selectedCell?.[0] !== cell?.[0] || state.selectedCell?.[1] !== cell?.[1];
   return {
     ...state,
     selectedCell: cell,
+    ...(changed ? { cellCharPosH: null, cellCharPosV: null } : {}),
     ...(cell && openCellTab ? { placementTab: 'cell' as const } : {}),
   };
 }
@@ -113,11 +136,203 @@ export function setPlacementTab(state: StoreState, tab: PlacementDrawerTab): Sto
   return { ...state, placementTab: tab };
 }
 
-export function setConstraintsSubTab(
+export function setClaimMode(state: StoreState, mode: ClaimCertainty): StoreState {
+  return { ...state, claimMode: mode };
+}
+
+export function setPlacementCertainty(
   state: StoreState,
-  subTab: 'bubbles' | 'crosses',
+  wordId: string,
+  certainty: ClaimCertainty,
 ): StoreState {
-  return { ...state, constraintsSubTab: subTab };
+  const placements = state.doc.placements.map((p) =>
+    p.wordId === wordId ? { ...p, certainty } : p,
+  );
+  return commitDoc(state, { ...state.doc, placements });
+}
+
+export function setLineBubbleCertainty(
+  state: StoreState,
+  orientation: Orientation,
+  lineIndex: number,
+  certainty: ClaimCertainty,
+): StoreState {
+  const prev: LineBubbleCertainties = state.doc.lineBubbleCertainty ?? { H: {}, V: {} };
+  const lineBubbleCertainty: LineBubbleCertainties =
+    orientation === 'H'
+      ? { H: { ...prev.H, [lineIndex]: certainty }, V: prev.V }
+      : { H: prev.H, V: { ...prev.V, [lineIndex]: certainty } };
+  return commitDoc(state, { ...state.doc, lineBubbleCertainty });
+}
+
+export function createBranch(state: StoreState, label?: string): StoreState {
+  const branchSnapshot: BranchSnapshot = {
+    doc: state.doc,
+    label: label ?? `Branch (${new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })})`,
+    createdAt: Date.now(),
+  };
+  return { ...state, branchSnapshot };
+}
+
+export function restoreBranch(state: StoreState): StoreState {
+  if (!state.branchSnapshot) return state;
+  return commitDoc(state, state.branchSnapshot.doc, {
+    branchSnapshot: null,
+    selectedCell: null,
+    pendingAlignDialog: null,
+  });
+}
+
+export function discardBranch(state: StoreState): StoreState {
+  return { ...state, branchSnapshot: null };
+}
+
+export function coupleCellIntersection(
+  state: StoreState,
+  row: number,
+  col: number,
+): StoreState {
+  const wordMap = new Map(state.doc.setup.words.map((w) => [w.id, w]));
+  let hMatch: { readonly wordId: string; readonly index: number; readonly letter: string } | null = null;
+  let vMatch: { readonly wordId: string; readonly index: number; readonly letter: string } | null = null;
+
+  for (const p of state.doc.placements) {
+    const w = wordMap.get(p.wordId);
+    if (!w) continue;
+    if (w.orientation === 'H' && p.row === row && col >= p.col && col < p.col + w.length) {
+      const idx = col - p.col;
+      hMatch = { wordId: w.id, index: idx, letter: w.text[idx] ?? '' };
+    } else if (w.orientation === 'V' && p.col === col && row >= p.row && row < p.row + w.length) {
+      const idx = row - p.row;
+      vMatch = { wordId: w.id, index: idx, letter: w.text[idx] ?? '' };
+    }
+  }
+
+  if (!hMatch || !vMatch || hMatch.letter !== vMatch.letter) {
+    return state;
+  }
+
+  return addWordLink(state, hMatch.wordId, vMatch.wordId, hMatch.index, vMatch.index);
+}
+
+export function createBubbleScenario(
+  state: StoreState,
+  orientation: Orientation,
+  name?: string,
+): StoreState {
+  const existing = state.doc.bubbleScenarios ?? [];
+  const sameOrientCount = existing.filter((s) => s.orientation === orientation).length;
+  const letter = String.fromCharCode(65 + (sameOrientCount % 26));
+  const id = nextId(`scen-${orientation}`);
+  const scenario: BubbleScenario = {
+    id,
+    name: name ?? `Option ${letter}`,
+    orientation,
+    counts: {},
+    certainty: state.claimMode,
+  };
+  return commitDoc(
+    state,
+    { ...state.doc, bubbleScenarios: [...existing, scenario] },
+    orientation === 'H' ? { activeScenarioIdH: id } : { activeScenarioIdV: id },
+  );
+}
+
+export function duplicateBubbleScenario(state: StoreState, scenarioId: string): StoreState {
+  const existing = state.doc.bubbleScenarios ?? [];
+  const src = existing.find((s) => s.id === scenarioId);
+  if (!src) return state;
+  const sameOrientCount = existing.filter((s) => s.orientation === src.orientation).length;
+  const letter = String.fromCharCode(65 + (sameOrientCount % 26));
+  const id = nextId(`scen-${src.orientation}`);
+  const copy: BubbleScenario = {
+    id,
+    name: `Option ${letter}`,
+    orientation: src.orientation,
+    counts: { ...src.counts },
+    certainty: state.claimMode,
+  };
+  return commitDoc(
+    state,
+    { ...state.doc, bubbleScenarios: [...existing, copy] },
+    src.orientation === 'H' ? { activeScenarioIdH: id } : { activeScenarioIdV: id },
+  );
+}
+
+export function deleteBubbleScenario(state: StoreState, scenarioId: string): StoreState {
+  const existing = state.doc.bubbleScenarios ?? [];
+  const target = existing.find((s) => s.id === scenarioId);
+  if (!target) return state;
+  const bubbleScenarios = existing.filter((s) => s.id !== scenarioId);
+  const fallback = bubbleScenarios.find((s) => s.orientation === target.orientation)?.id ?? null;
+  return commitDoc(
+    state,
+    { ...state.doc, bubbleScenarios },
+    target.orientation === 'H'
+      ? { activeScenarioIdH: state.activeScenarioIdH === scenarioId ? fallback : state.activeScenarioIdH }
+      : { activeScenarioIdV: state.activeScenarioIdV === scenarioId ? fallback : state.activeScenarioIdV },
+  );
+}
+
+export function setScenarioBubbleCount(
+  state: StoreState,
+  scenarioId: string,
+  bubbleId: string,
+  count: number,
+): StoreState {
+  const safeCount = Math.max(0, Math.trunc(Number.isFinite(count) ? count : 0));
+  const bubbleScenarios = (state.doc.bubbleScenarios ?? []).map((s) =>
+    s.id === scenarioId
+      ? { ...s, counts: { ...s.counts, [bubbleId]: safeCount } }
+      : s,
+  );
+  return commitDoc(state, { ...state.doc, bubbleScenarios });
+}
+
+export function setActiveScenario(
+  state: StoreState,
+  orientation: Orientation,
+  scenarioId: string | null,
+): StoreState {
+  return orientation === 'H'
+    ? { ...state, activeScenarioIdH: scenarioId }
+    : { ...state, activeScenarioIdV: scenarioId };
+}
+
+export function toggleCrossLetter(state: StoreState, letter: string): StoreState {
+  const ch = letter.trim().toUpperCase();
+  if (!ch) return state;
+  const exists = state.crossToggleLetters.includes(ch);
+  const crossToggleLetters = exists
+    ? state.crossToggleLetters.filter((x) => x !== ch)
+    : [...state.crossToggleLetters, ch].sort();
+  return { ...state, crossToggleLetters };
+}
+
+export function toggleCrossLength(state: StoreState, length: number): StoreState {
+  const exists = state.crossToggleLengths.includes(length);
+  const crossToggleLengths = exists
+    ? state.crossToggleLengths.filter((x) => x !== length)
+    : [...state.crossToggleLengths, length].sort((a, b) => a - b);
+  return { ...state, crossToggleLengths };
+}
+
+export function clearCrossToggles(state: StoreState): StoreState {
+  return { ...state, crossToggleLetters: [], crossToggleLengths: [] };
+}
+
+export function setVerticalWordLayout(state: StoreState, enabled: boolean): StoreState {
+  return { ...state, verticalWordLayout: enabled };
+}
+
+export function setCellCharPos(
+  state: StoreState,
+  orientation: Orientation,
+  charPos: number | null,
+): StoreState {
+  return orientation === 'H'
+    ? { ...state, cellCharPosH: charPos }
+    : { ...state, cellCharPosV: charPos };
 }
 
 export function openAlignDialog(
@@ -467,7 +682,7 @@ export function addWordLink(
   if (state.doc.links.some((l) => l.id === id)) {
     return { ...state, pendingAlignDialog: null, linkSourceWordId: null };
   }
-  const link: WordLink = { id, hWordId, vWordId, hIndex, vIndex };
+  const link: WordLink = { id, hWordId, vWordId, hIndex, vIndex, certainty: state.claimMode };
   return commitDoc(
     state,
     { ...state.doc, links: [...state.doc.links, link] },
@@ -492,7 +707,12 @@ export function assignLineBubble(
     orientation === 'H'
       ? { H: { ...state.doc.lineBubbles.H, [lineIndex]: bubbleId }, V: state.doc.lineBubbles.V }
       : { H: state.doc.lineBubbles.H, V: { ...state.doc.lineBubbles.V, [lineIndex]: bubbleId } };
-  return commitDoc(state, { ...state.doc, lineBubbles: nextLineBubbles });
+  const prevCert: LineBubbleCertainties = state.doc.lineBubbleCertainty ?? { H: {}, V: {} };
+  const lineBubbleCertainty: LineBubbleCertainties =
+    orientation === 'H'
+      ? { H: { ...prevCert.H, [lineIndex]: state.claimMode }, V: prevCert.V }
+      : { H: prevCert.H, V: { ...prevCert.V, [lineIndex]: state.claimMode } };
+  return commitDoc(state, { ...state.doc, lineBubbles: nextLineBubbles, lineBubbleCertainty });
 }
 
 export function clearLineBubble(
@@ -507,7 +727,14 @@ export function clearLineBubble(
     orientation === 'H'
       ? { H: nextMap, V: state.doc.lineBubbles.V }
       : { H: state.doc.lineBubbles.H, V: nextMap };
-  return commitDoc(state, { ...state.doc, lineBubbles });
+  const prevCert: LineBubbleCertainties = state.doc.lineBubbleCertainty ?? { H: {}, V: {} };
+  const nextCertMap: Record<number, ClaimCertainty> = { ...prevCert[orientation] };
+  delete nextCertMap[lineIndex];
+  const lineBubbleCertainty: LineBubbleCertainties =
+    orientation === 'H'
+      ? { H: nextCertMap, V: prevCert.V }
+      : { H: prevCert.H, V: nextCertMap };
+  return commitDoc(state, { ...state.doc, lineBubbles, lineBubbleCertainty });
 }
 
 export function placeWordWithCluster(
@@ -518,7 +745,10 @@ export function placeWordWithCluster(
 ): StoreState {
   const clusters = buildAnchorClusters(state.doc.setup.words, state.doc.links);
   const cluster = getClusterForWord(wordId, clusters);
-  const projected = projectClusterPlacement(wordId, row, col, cluster);
+  const projected = projectClusterPlacement(wordId, row, col, cluster).map((p) => ({
+    ...p,
+    certainty: state.claimMode,
+  }));
   const projectedMap = new Map<string, PlacedWord>();
   for (const p of projected) projectedMap.set(p.wordId, p);
 

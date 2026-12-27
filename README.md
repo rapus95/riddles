@@ -5,23 +5,27 @@ Lokale, offline-fähige PWA zum **eigenständigen** Lösen von Schweizer Rätsel
 - **Repository:** https://github.com/rapus95/riddles
 - **GitHub Pages:** https://rapus95.github.io/riddles/
 
-## Arbeitsablauf in 3 Schritten
+## Arbeitsablauf in 4 Schritten
 
-1. **Grid Setup**
+1. **Setup**
    - Gittergröße (`Zeilen × Spalten`) anpassen, Kanten zwischen zwei Zellen per Klick als Begrenzungsstrich toggeln, Zellmitte anklicken + Buchstabe tippen (`A–Z`, `Backspace`, Pfeiltasten) für rote Fixbuchstaben.
    - Wortlisten für **Horizontal (H)** und **Vertikal (V)** einfügen (trennt automatisch an `-`, `–`, `—`, `,`, `;` und Zeilenumbrüchen).
    - Live-Checksummen (`Gitterfelder` vs. `ΣH` vs. `ΣV`), Längen-Histogramme und **Buchstaben-Multiset-Bilanz** gegen Tippfehler.
    - Eingebaute Vorlagen: *Zeitungs-Rätsel #168 (12×14)*, *Mini-Demo (4×4)*, *Leeres Rätsel*.
 
-2. **Constraints**
-   - **Kombinatorik-Bubbles:** Längengruppen (`4er · 13`, `5er · 18`, …) per Drag & Drop auf eine neue oder bestehende Bubble ziehen (oder 1-Tap auf aktive Bubble). Slots per Drag oder `‹`/`›` umsortieren, `↻ Rotieren`, `⧉ Duplizieren`, `🗑 Löschen`. Innerhalb jeder Bubble stehen die Wörter je eindeutiger Länge in **separierten Spalten nebeneinander**.
-   - **Wortkreuze & Anker-Cluster:** Wörter per Drag & Drop (oder Tap über `⛓`) mit einem gegengerichteten Wort verankern. Bei 1 gemeinsamen Buchstaben sofort verankert, bei mehreren über kompakte 2D-Vorschau auswählbar. Jede Komponente erscheint als echtes 2D-Mini-Kreuzwortgitter.
-   - Gemeinsamer **Pattern-Filter** (`?`/`.` Wildcards, `^` Anfang, `$` Ende), Längen- und Status-Filter.
+2. **Bubbles**
+   - **Kombinatorik-Bubbles:** Längengruppen (`4er · 13`, `5er · 18`, …) per Drag & Drop zusammenziehen (Primary+Primary, Primary+Composed, Composed+Composed). Richtungs-Mismatch (`H`↔`V`) leuchtet **rot**. Jede Bubble zeigt automatisch **`max N×`** inkl. Engpass-Länge.
+   - **Kombinatorik-Matrix:** Alle Bubbles als Zeilen, Wortlängen als Spalten, Stepper + Direkteingabe pro Bubble, Summen-/Soll-/Rest-Zeilen sowie parallele **Optionen (A, B, …)** mit Invarianten-Vergleich.
 
-3. **Placement**
-   - Bubbles auf Zeilen (`Z1..`) oder Spalten (`S1..`) ziehen — Live-Vorschau zeigt sofort grün (passt) oder **rot** (Konflikt mit Begrenzungslinie, Überlauf oder bereits platziertem Wort).
-   - Tap auf eine Zelle öffnet die **Subauswahl** für den aktiven Slot (H und V). Gültige Optionen stehen oben; konflikthafte Optionen (inkl. indirekter Konflikte über verankerte Kreuz-Wörter) bleiben **mitgelistet und rot hinterlegt**.
-   - Hover zeigt das Wort samt aller verankerten Kreuze als Live-Ghost im Gitter; 1 Tap platziert den gesamten Cluster. Bereits platzierte Wörter lassen sich im Gitter direkt samt Cluster verschieben.
+3. **Kreuze**
+   - Eigener Schritt für Wortkreuze & Anker-Cluster mit **Zeichen- und Längen-Toggles** (nicht passende Wörter abgedunkelt, getoggelte Zeichen hervorgehoben) und **`Vertikal stapeln`-Toggle**.
+   - Drag Wort→Wort, Wort→Cluster oder Cluster→Cluster öffnet den **2D-Ausrichtungs-Dialog**.
+
+4. **Placement**
+   - Globaler **Claim-Modus (`Fact` / `Vermutung` / `Backtrack`)** und **`Branch` / `Restore`-Snapshot** in der Kopfzeile.
+   - **Zeichenstelle-Buttons (`Auto`, `1`, `2`, `3`, …)** pro Richtung: Konflikte gegen Fact/Setup abgedunkelt, gegen Vermutung leicht rot.
+   - Tap auf ein bereits platziertes Wort entfernt es direkt; **`⛓ Cluster koppeln`** verankert sich schneidende H+V-Wörter in ihrer aktuellen Konfiguration.
+   - Drag & Drop im Gitter und aus dem Wörter-Tray greift exakt am berührten Buchstaben.
    - **Siegcheck:** Prüft fortlaufend, ob alle H- und V-Wörter konfliktfrei und vollständig eingetragen sind.
 
 ## Tastaturkürzel

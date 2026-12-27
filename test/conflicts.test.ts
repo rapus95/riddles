@@ -171,3 +171,60 @@ describe('checkVictory', () => {
     expect(solvedRes.uncoveredCells).toBe(0);
   });
 });
+
+describe('charPos1Based filter & claim certainty severity', () => {
+  it('filters candidates by 1-based char position and marks out-of-bounds as hard conflict', () => {
+    const doc = createDocumentFromSetup(createPreset168());
+
+    // Cell (0, 1) with charPos1Based=3 => startCol = -1 => all hard conflicts
+    const oobRes = getCellSlotOptions(doc, 0, 1, 'H', '', 3);
+    expect(oobRes.charPos1Based).toBe(3);
+    expect(oobRes.candidates.every((c) => c.severity === 'hard')).toBe(true);
+
+    // Cell (9, 3) has fixed letter 'R', charPos1Based=4 => startCol = 0, len >= 4
+    const rRes = getCellSlotOptions(doc, 9, 3, 'H', '', 4);
+    expect(rRes.candidates.every((c) => c.word.length >= 4)).toBe(true);
+    const bahr = rRes.candidates.find((c) => c.word.id === 'H:BAHR');
+    const arno = rRes.candidates.find((c) => c.word.id === 'H:ARNO');
+    expect(bahr?.startCol).toBe(0);
+    expect(bahr?.severity).toBe('none');
+    expect(arno?.severity).toBe('hard');
+  });
+
+  it('distinguishes soft conflicts against assumptions from hard conflicts against facts', () => {
+    const base = createDocumentFromSetup(createPreset168());
+
+    const assumptionDoc: PuzzleDocument = {
+      ...base,
+      placements: [{ wordId: 'H:DARRE', row: 2, col: 0, certainty: 'assumption' }],
+    };
+    // V:MILD at (2, 0) puts 'M' against assumption 'D' -> soft
+    const softCand = evaluatePlacementCandidate(assumptionDoc, 'V:MILD', 2, 0);
+    expect(softCand.hasConflict).toBe(true);
+    expect(softCand.severity).toBe('soft');
+
+    const factDoc: PuzzleDocument = {
+      ...base,
+      placements: [{ wordId: 'H:DARRE', row: 2, col: 0, certainty: 'fact' }],
+    };
+    const hardCand = evaluatePlacementCandidate(factDoc, 'V:MILD', 2, 0);
+    expect(hardCand.hasConflict).toBe(true);
+    expect(hardCand.severity).toBe('hard');
+
+    // Bubble certainty: assumption -> soft, fact -> hard
+    const bubble: CombinatoricsBubble = { id: 'bh', orientation: 'H', slots: [4, 5, 5] };
+    const softBubbleDoc: PuzzleDocument = {
+      ...base,
+      bubbles: [bubble],
+      lineBubbles: { H: { 2: 'bh' }, V: {} },
+      lineBubbleCertainty: { H: { 2: 'assumption' }, V: {} },
+    };
+    expect(evaluatePlacementCandidate(softBubbleDoc, 'H:DARRE', 2, 0).severity).toBe('soft');
+
+    const hardBubbleDoc: PuzzleDocument = {
+      ...softBubbleDoc,
+      lineBubbleCertainty: { H: { 2: 'fact' }, V: {} },
+    };
+    expect(evaluatePlacementCandidate(hardBubbleDoc, 'H:DARRE', 2, 0).severity).toBe('hard');
+  });
+});

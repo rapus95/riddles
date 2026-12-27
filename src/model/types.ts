@@ -30,6 +30,10 @@ export type CombinatoricsBubble = {
   readonly slots: readonly number[];
 };
 
+export type ClaimCertainty = 'fact' | 'assumption' | 'backtracking';
+
+export type ConflictSeverity = 'none' | 'soft' | 'hard';
+
 /** Explizite Kreuzungsverankerung zwischen einem H- und einem V-Wort. */
 export type WordLink = {
   readonly id: string;
@@ -37,17 +41,59 @@ export type WordLink = {
   readonly vWordId: string;
   readonly hIndex: number;
   readonly vIndex: number;
+  readonly certainty?: ClaimCertainty;
 };
 
 export type PlacedWord = {
   readonly wordId: string;
   readonly row: number;
   readonly col: number;
+  readonly certainty?: ClaimCertainty;
 };
 
 export type LineBubbleAssignments = {
   readonly H: Readonly<Record<number, string>>;
   readonly V: Readonly<Record<number, string>>;
+};
+
+export type LineBubbleCertainties = {
+  readonly H: Readonly<Record<number, ClaimCertainty>>;
+  readonly V: Readonly<Record<number, ClaimCertainty>>;
+};
+
+export type BubbleScenario = {
+  readonly id: string;
+  readonly name: string;
+  readonly orientation: Orientation;
+  readonly counts: Readonly<Record<string, number>>;
+  readonly certainty?: ClaimCertainty;
+};
+
+export type BubbleMaxInfo = {
+  readonly maxCount: number;
+  readonly wordCap: number;
+  readonly lineCap: number;
+  readonly bottleneckLengths: readonly number[];
+};
+
+export type ScenarioColumnEval = {
+  readonly length: number;
+  readonly used: number;
+  readonly target: number;
+  readonly delta: number;
+};
+
+export type ScenarioMatrixEvaluation = {
+  readonly totalLinesUsed: number;
+  readonly totalLinesTarget: number;
+  readonly columns: readonly ScenarioColumnEval[];
+  readonly isExact: boolean;
+  readonly hasOverflow: boolean;
+};
+
+export type ScenarioInvariant = {
+  readonly bubbleId: string;
+  readonly count: number;
 };
 
 export type ClusterMember = {
@@ -82,6 +128,7 @@ export type ConflictItem = {
   readonly kind: ConflictKind;
   readonly message: string;
   readonly cells: readonly CellKey[];
+  readonly severity?: 'hard' | 'soft';
   readonly wordId?: string;
   readonly viaCrossWordId?: string;
   readonly bubbleId?: string;
@@ -97,7 +144,9 @@ export type PlacementCandidate = {
   readonly crossCount: number;
   readonly conflicts: readonly ConflictItem[];
   readonly hasConflict: boolean;
+  readonly severity: ConflictSeverity;
   readonly isAlreadyPlacedHere: boolean;
+  readonly placedCertainty?: ClaimCertainty;
 };
 
 export type VictoryStatus = {
@@ -111,7 +160,7 @@ export type VictoryStatus = {
   readonly totalCells: number;
 };
 
-export type AppStep = 'setup' | 'constraints' | 'placement';
+export type AppStep = 'setup' | 'bubbles' | 'crosses' | 'placement';
 
 export type WordStatusFilter = 'all' | 'free' | 'linked' | 'placed';
 
@@ -129,7 +178,15 @@ export type PuzzleDocument = {
   readonly bubbles: readonly CombinatoricsBubble[];
   readonly links: readonly WordLink[];
   readonly lineBubbles: LineBubbleAssignments;
+  readonly lineBubbleCertainty?: LineBubbleCertainties;
+  readonly bubbleScenarios?: readonly BubbleScenario[];
   readonly placements: readonly PlacedWord[];
+};
+
+export type BranchSnapshot = {
+  readonly doc: PuzzleDocument;
+  readonly label: string;
+  readonly createdAt: number;
 };
 
 export type BubbleSlotRange = {
@@ -145,6 +202,7 @@ export type CellSlotOptionResult = {
   readonly slotLength: number | null;
   readonly slotStart: number | null;
   readonly slotIndex: number | null;
+  readonly charPos1Based: number | null;
   readonly bubble: CombinatoricsBubble | null;
   readonly candidates: readonly PlacementCandidate[];
 };

@@ -1,18 +1,25 @@
 import { buildAlignPiece, hasAnyPossibleAlignment } from '../model/clusters.ts';
 import { checkVictory } from '../model/conflicts.ts';
-import type { AppStep } from '../model/types.ts';
+import type { AppStep, ClaimCertainty } from '../model/types.ts';
 import {
   addWordLink,
   appendBubbleSlot,
   assignLineBubble,
   clearAllPlacements,
+  clearCrossToggles,
   clearLineBubble,
   closeAlignDialog,
+  coupleCellIntersection,
+  createBranch,
   createBubble,
+  createBubbleScenario,
   createInitialStore,
   deleteBubble,
+  deleteBubbleScenario,
   deserializeDocument,
+  discardBranch,
   duplicateBubble,
+  duplicateBubbleScenario,
   loadPersistedDocument,
   loadPresetSetup,
   mergeBubbles,
@@ -24,29 +31,37 @@ import {
   removePlacement,
   removeWordLink,
   reorderBubbleSlot,
-  resetFilter,
   resizeGrid,
+  restoreBranch,
   rotateBubbleSlots,
   serializeDocument,
   setActiveBubbleId,
-  setConstraintsSubTab,
+  setActiveScenario,
+  setCellCharPos,
+  setClaimMode,
   setFilter,
   setFixedLetter,
   setLinkSourceWordId,
   setNotice,
+  setPlacementCertainty,
   setPlacementTab,
   setPuzzleName,
+  setScenarioBubbleCount,
   setSelectedCell,
   setSetupToolMode,
   setStep,
+  setVerticalWordLayout,
   setWordList,
+  toggleCrossLength,
+  toggleCrossLetter,
   toggleHBarrier,
   toggleVBarrier,
   undo,
   type StoreState,
 } from '../store/puzzleStore.ts';
 import { renderAlignDialog } from './alignDialog.ts';
-import { renderConstraintsView } from './constraintsView.ts';
+import { renderBubblesView } from './bubblesView.ts';
+import { renderCrossesView } from './crossesView.ts';
 import { esc } from './esc.ts';
 import { renderPlacementView } from './placementView.ts';
 import { renderSetupView } from './setupView.ts';
@@ -116,31 +131,50 @@ export function mountApp(root: HTMLElement): void {
     const stepBtn = (step: AppStep, label: string): string =>
       `<button type="button" class="phase-pill ${state.step === step ? 'is-active' : ''}" data-step="${step}">${label}</button>`;
 
+    const modeBtn = (mode: ClaimCertainty, icon: string, label: string): string =>
+      `<button type="button" class="mode-pill is-mode-${mode} ${state.claimMode === mode ? 'is-active' : ''}" data-claim-mode="${mode}" title="Claim-Modus: ${label}">
+        <span>${icon}</span><span class="mode-label"> ${label}</span>
+      </button>`;
+
+    const branchHtml = state.branchSnapshot
+      ? `<button type="button" class="btn btn-restore btn-sm" id="btn-restore-branch" title="Zurück zu ${esc(state.branchSnapshot.label)}">↩ Restore</button>
+         <button type="button" class="btn btn-ghost btn-sm" id="btn-discard-branch" title="Branch-Tag verwerfen und aktuellen Stand behalten">✓</button>`
+      : `<button type="button" class="btn btn-secondary btn-sm" id="btn-create-branch" title="Aktuellen Stand als Rücksprungpunkt merken">⎇ Branch</button>`;
+
     root.innerHTML = `<div class="app-shell">
       <header class="topbar">
         <div class="brand">
-          <img src="./icon.svg" alt="" class="brand-icon" width="28" height="28" />
+          <img src="./icon.svg" alt="" class="brand-icon" width="26" height="26" />
           <div>
             <h1>Schweizer Rätsel</h1>
             <span class="brand-sub">${esc(state.doc.setup.name)}</span>
           </div>
         </div>
-        <div class="topbar-actions">
-          ${progressBadge}
-          <button type="button" class="btn btn-secondary btn-sm" id="btn-undo" ${state.past.length === 0 ? 'disabled' : ''} title="Rückgängig (Strg+Z)">↶ Undo</button>
-          <button type="button" class="btn btn-secondary btn-sm" id="btn-redo" ${state.future.length === 0 ? 'disabled' : ''} title="Wiederholen (Strg+Y)">↷ Redo</button>
-          <button type="button" class="btn btn-ghost btn-sm" id="btn-export" title="Als JSON speichern">Export</button>
-          <label class="btn btn-ghost btn-sm file-label" title="JSON laden">
-            Import
-            <input type="file" id="input-import" accept="application/json" hidden />
-          </label>
+        <div class="topbar-controls">
+          <div class="claim-mode-picker" role="group" aria-label="Claim-Modus">
+            ${modeBtn('fact', '✓', 'Fact')}
+            ${modeBtn('assumption', '?', 'Vermutung')}
+            ${modeBtn('backtracking', '⚑', 'Backtrack')}
+          </div>
+          <div class="topbar-actions">
+            ${progressBadge}
+            ${branchHtml}
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-undo" ${state.past.length === 0 ? 'disabled' : ''} title="Rückgängig (Strg+Z)">↶</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-redo" ${state.future.length === 0 ? 'disabled' : ''} title="Wiederholen (Strg+Y)">↷</button>
+            <button type="button" class="btn btn-ghost btn-sm hide-xs" id="btn-export" title="Als JSON speichern">Export</button>
+            <label class="btn btn-ghost btn-sm file-label hide-xs" title="JSON laden">
+              Import
+              <input type="file" id="input-import" accept="application/json" hidden />
+            </label>
+          </div>
         </div>
       </header>
 
       <nav class="phase-stepper" aria-label="Arbeitsschritte">
-        ${stepBtn('setup', '1. Grid Setup')}
-        ${stepBtn('constraints', `2. Constraints<span class="phase-meta"> (${state.doc.bubbles.length}B · ${state.doc.links.length}K)</span>`)}
-        ${stepBtn('placement', '3. Placement')}
+        ${stepBtn('setup', '1. Setup')}
+        ${stepBtn('bubbles', `2. Bubbles<span class="phase-meta"> (${state.doc.bubbles.length})</span>`)}
+        ${stepBtn('crosses', `3. Kreuze<span class="phase-meta"> (${state.doc.links.length})</span>`)}
+        ${stepBtn('placement', '4. Placement')}
       </nav>
 
       <main class="main-area" id="main-view"></main>
@@ -152,6 +186,25 @@ export function mountApp(root: HTMLElement): void {
       btn.addEventListener('click', () =>
         update(setStep(state, btn.dataset['step'] as AppStep), false),
       );
+    });
+
+    root.querySelectorAll<HTMLButtonElement>('[data-claim-mode]').forEach((btn) => {
+      btn.addEventListener('click', () =>
+        update(setClaimMode(state, btn.dataset['claimMode'] as ClaimCertainty), false),
+      );
+    });
+
+    root.querySelector('#btn-create-branch')?.addEventListener('click', () => {
+      update(createBranch(state), false);
+      showNotice('Branch-Punkt gesetzt');
+    });
+    root.querySelector('#btn-restore-branch')?.addEventListener('click', () => {
+      update(restoreBranch(state));
+      showNotice('Auf Branch zurückgesetzt');
+    });
+    root.querySelector('#btn-discard-branch')?.addEventListener('click', () => {
+      update(discardBranch(state), false);
+      showNotice('Branch übernommen');
     });
 
     root.querySelector('#btn-undo')?.addEventListener('click', () => update(undo(state)));
@@ -196,13 +249,11 @@ export function mountApp(root: HTMLElement): void {
           onSetFixedLetter: (r, c, letter) => update(setFixedLetter(state, r, c, letter)),
           onSetWordList: (orient, raw) => update(setWordList(state, orient, raw)),
           onLoadPreset: (setup) => update(loadPresetSetup(state, setup)),
-          onGoConstraints: () => update(setStep(state, 'constraints'), false),
+          onGoConstraints: () => update(setStep(state, 'bubbles'), false),
         });
-      } else if (state.step === 'constraints') {
-        renderConstraintsView(main, state, {
-          onSetSubTab: (sub) => update(setConstraintsSubTab(state, sub), false),
+      } else if (state.step === 'bubbles') {
+        renderBubblesView(main, state, {
           onUpdateFilter: (patch) => update(setFilter(state, patch), false),
-          onResetFilter: () => update(resetFilter(state), false),
           onCreateBubble: (orient, slots) => update(createBubble(state, orient, slots)),
           onSelectActiveBubble: (id) => update(setActiveBubbleId(state, id), false),
           onAppendSlot: (bId, len) => update(appendBubbleSlot(state, bId, len)),
@@ -215,6 +266,21 @@ export function mountApp(root: HTMLElement): void {
           onDuplicateBubble: (bId) => update(duplicateBubble(state, bId)),
           onRemoveSlot: (bId, idx) => update(removeBubbleSlot(state, bId, idx)),
           onDeleteBubble: (bId) => update(deleteBubble(state, bId)),
+          onCreateScenario: (orient) => update(createBubbleScenario(state, orient)),
+          onDuplicateScenario: (id) => update(duplicateBubbleScenario(state, id)),
+          onDeleteScenario: (id) => update(deleteBubbleScenario(state, id)),
+          onSelectScenario: (orient, id) => update(setActiveScenario(state, orient, id), false),
+          onSetScenarioCount: (scenId, bId, count) =>
+            update(setScenarioBubbleCount(state, scenId, bId, count)),
+          onNotify: showNotice,
+          onGoCrosses: () => update(setStep(state, 'crosses'), false),
+        });
+      } else if (state.step === 'crosses') {
+        renderCrossesView(main, state, {
+          onToggleLetter: (ch) => update(toggleCrossLetter(state, ch), false),
+          onToggleLength: (len) => update(toggleCrossLength(state, len), false),
+          onClearToggles: () => update(clearCrossToggles(state), false),
+          onSetVerticalLayout: (enabled) => update(setVerticalWordLayout(state, enabled), false),
           onAttemptLink: attemptWordLink,
           onRemoveLink: (linkId) => update(removeWordLink(state, linkId)),
           onSetLinkSource: (wid) => update(setLinkSourceWordId(state, wid), false),
@@ -225,20 +291,31 @@ export function mountApp(root: HTMLElement): void {
         renderPlacementView(main, state, {
           onSelectCell: (r, c) => update(setSelectedCell(state, [r, c], true), false),
           onSetPlacementTab: (tab) => update(setPlacementTab(state, tab), false),
+          onSetCharPos: (orient, pos) => update(setCellCharPos(state, orient, pos), false),
           onAssignLineBubble: (orient, idx, bId) => {
             update(assignLineBubble(state, orient, idx, bId));
             showNotice(`Bubble auf ${orient === 'H' ? 'Z' : 'S'}${idx + 1} gesetzt`);
           },
           onClearLineBubble: (orient, idx) => update(clearLineBubble(state, orient, idx)),
           onRotateBubble: (bId) => update(rotateBubbleSlots(state, bId, 1)),
-          onPlaceWord: (wordId, r, c) => {
-            update(placeWordWithCluster(state, wordId, r, c));
-          },
+          onPlaceWord: (wordId, r, c) => update(placeWordWithCluster(state, wordId, r, c)),
           onRemovePlacement: (wordId, includeCluster) =>
             update(removePlacement(state, wordId, includeCluster)),
+          onCyclePlacementCertainty: (wordId, next) =>
+            update(setPlacementCertainty(state, wordId, next)),
+          onCoupleCellIntersection: (r, c) => {
+            const before = state.doc.links.length;
+            const next = coupleCellIntersection(state, r, c);
+            if (next.doc.links.length > before) {
+              update(next);
+              showNotice('Kreuzung als Cluster gekoppelt');
+            } else {
+              showNotice('Kein neues H×V-Wortkreuz in dieser Zelle.');
+            }
+          },
           onClearAllPlacements: () => update(clearAllPlacements(state)),
           onUpdateFilter: (patch) => update(setFilter(state, patch), false),
-          onGoConstraints: () => update(setStep(state, 'constraints'), false),
+          onGoBubbles: () => update(setStep(state, 'bubbles'), false),
         });
       }
     }

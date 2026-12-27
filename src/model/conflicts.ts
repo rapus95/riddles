@@ -6,8 +6,10 @@ import {
   type BubbleSlotRange,
   type CellKey,
   type CellSlotOptionResult,
+  type ClaimCertainty,
   type CombinatoricsBubble,
   type ConflictItem,
+  type ConflictSeverity,
   type GridEvaluation,
   type Orientation,
   type PlacedWord,
@@ -131,6 +133,7 @@ export function evaluateBubbleOnLine(
       const cells = getWordCells(w, p.row, p.col).map((x) => x.key);
       conflicts.push({
         kind: 'bubble_word_conflict',
+        severity: p.certainty === 'fact' ? 'hard' : 'soft',
         message: `${w.text} (${w.length}er) passt nicht zur Bubble ${bubble.slots.join('+')}`,
         cells,
         wordId: w.id,
@@ -149,7 +152,7 @@ function checkSinglePlacementAgainstContext(
   word: WordEntry,
   row: number,
   col: number,
-  existingLetters: ReadonlyMap<CellKey, readonly { readonly letter: string; readonly orientation: Orientation; readonly wordId: string }[]>,
+  existingLetters: ReadonlyMap<CellKey, readonly { readonly letter: string; readonly orientation: Orientation; readonly wordId: string; readonly certainty: ClaimCertainty }[]>,
   vBarrierSet: ReadonlySet<CellKey>,
   hBarrierSet: ReadonlySet<CellKey>,
   viaCrossWordId?: string,
@@ -166,6 +169,7 @@ function checkSinglePlacementAgainstContext(
     if (oob) {
       conflicts.push({
         kind: 'out_of_bounds',
+        severity: 'hard',
         message: `${labelPrefix}${word.text} ragt aus dem Gitter (Z${wc.r + 1}·S${wc.c + 1})`,
         cells: inBoundKeys,
         wordId: word.id,
@@ -180,6 +184,7 @@ function checkSinglePlacementAgainstContext(
     if (fixed && fixed !== wc.letter) {
       conflicts.push({
         kind: 'fixed_letter_mismatch',
+        severity: 'hard',
         message: `${labelPrefix}Fixbuchstabe ${fixed} ≠ ${wc.letter} bei Z${wc.r + 1}·S${wc.c + 1}`,
         cells: [wc.key],
         wordId: word.id,
@@ -190,9 +195,11 @@ function checkSinglePlacementAgainstContext(
     const existing = existingLetters.get(wc.key) ?? [];
     for (const ex of existing) {
       if (ex.wordId === word.id) continue;
+      const sev: 'hard' | 'soft' = ex.certainty === 'fact' ? 'hard' : 'soft';
       if (ex.orientation === word.orientation) {
         conflicts.push({
           kind: 'same_orientation_overlap',
+          severity: sev,
           message: `${labelPrefix}Überlappung gleicher Richtung bei Z${wc.r + 1}·S${wc.c + 1}`,
           cells: [wc.key],
           wordId: word.id,
@@ -201,6 +208,7 @@ function checkSinglePlacementAgainstContext(
       } else if (ex.letter !== wc.letter) {
         conflicts.push({
           kind: 'letter_mismatch',
+          severity: sev,
           message: `${labelPrefix}${ex.letter} ≠ ${wc.letter} bei Z${wc.r + 1}·S${wc.c + 1}`,
           cells: [wc.key],
           wordId: word.id,
@@ -230,6 +238,7 @@ function checkSinglePlacementAgainstContext(
     if (word.orientation === 'H' && vBarrierSet.has(cur.key)) {
       conflicts.push({
         kind: 'barrier_crossed',
+        severity: 'hard',
         message: `${labelPrefix}${word.text} kreuzt Grenze nach Z${cur.r + 1}·S${cur.c + 1}`,
         cells: [cur.key, next.key],
         wordId: word.id,
@@ -238,6 +247,7 @@ function checkSinglePlacementAgainstContext(
     } else if (word.orientation === 'V' && hBarrierSet.has(cur.key)) {
       conflicts.push({
         kind: 'barrier_crossed',
+        severity: 'hard',
         message: `${labelPrefix}${word.text} kreuzt Grenze nach Z${cur.r + 1}·S${cur.c + 1}`,
         cells: [cur.key, next.key],
         wordId: word.id,
@@ -257,8 +267,11 @@ function checkSinglePlacementAgainstContext(
       const startPos = word.orientation === 'H' ? col : row;
       const matches = slots.some((s) => s.start === startPos && s.length === word.length);
       if (!matches) {
+        const bubbleCertainty: ClaimCertainty =
+          doc.lineBubbleCertainty?.[word.orientation][lineIdx] ?? 'assumption';
         conflicts.push({
           kind: 'bubble_slot_mismatch',
+          severity: bubbleCertainty === 'fact' ? 'hard' : 'soft',
           message: `${labelPrefix}${word.text} (${word.length}er) passt nicht in ${word.orientation === 'H' ? 'Z' : 'S'}${lineIdx + 1}-Bubble (${bubble.slots.join('+')})`,
           cells: inBoundKeys,
           wordId: word.id,
@@ -298,6 +311,7 @@ export function evaluatePlacementCandidate(
         },
       ],
       hasConflict: true,
+      severity: 'hard',
       isAlreadyPlacedHere: false,
     };
   }
@@ -319,12 +333,13 @@ export function evaluatePlacementCandidate(
   // Buchstaben aller NICHT zum zu bewegenden Cluster gehörenden platzierten Wörter sammeln
   const baseLetters = new Map<
     CellKey,
-    { readonly letter: string; readonly orientation: Orientation; readonly wordId: string }[]
+    { readonly letter: string; readonly orientation: Orientation; readonly wordId: string; readonly certainty: ClaimCertainty }[]
   >();
   for (const p of doc.placements) {
     if (clusterWordIds.has(p.wordId)) continue;
     const w = words.get(p.wordId);
     if (!w) continue;
+    const cert: ClaimCertainty = p.certainty ?? 'assumption';
     for (const wc of getWordCells(w, p.row, p.col)) {
       if (wc.r < 0 || wc.r >= doc.setup.rows || wc.c < 0 || wc.c >= doc.setup.cols) continue;
       let list = baseLetters.get(wc.key);
@@ -332,7 +347,7 @@ export function evaluatePlacementCandidate(
         list = [];
         baseLetters.set(wc.key, list);
       }
-      list.push({ letter: wc.letter, orientation: w.orientation, wordId: w.id });
+      list.push({ letter: wc.letter, orientation: w.orientation, wordId: w.id, certainty: cert });
     }
   }
 
@@ -343,6 +358,7 @@ export function evaluatePlacementCandidate(
   if (cluster && !cluster.isConsistent) {
     conflicts.push({
       kind: 'cluster_inconsistent',
+      severity: 'hard',
       message: cluster.inconsistencyReason ?? 'Widersprüchlicher Anker-Cluster',
       cells: [],
       wordId,
@@ -359,6 +375,7 @@ export function evaluatePlacementCandidate(
       if (cp.wordId !== wordId) {
         conflicts.push({
           kind: 'word_already_placed',
+          severity: prev.certainty === 'fact' ? 'hard' : 'soft',
           message: `Verankertes Wort ${w.text} liegt bereits bei Z${prev.row + 1}·S${prev.col + 1}`,
           cells: getWordCells(w, prev.row, prev.col).map((x) => x.key),
           wordId: w.id,
@@ -381,6 +398,13 @@ export function evaluatePlacementCandidate(
     );
   }
 
+  const severity: ConflictSeverity =
+    conflicts.length === 0
+      ? 'none'
+      : conflicts.some((c) => (c.severity ?? 'hard') === 'hard')
+        ? 'hard'
+        : 'soft';
+
   return {
     word,
     startRow,
@@ -389,7 +413,9 @@ export function evaluatePlacementCandidate(
     crossCount: Math.max(0, clusterPlacements.length - 1),
     conflicts,
     hasConflict: conflicts.length > 0,
+    severity,
     isAlreadyPlacedHere,
+    ...(existingHere ? { placedCertainty: existingHere.certainty ?? 'assumption' } : {}),
   };
 }
 
@@ -599,6 +625,7 @@ export function getCellSlotOptions(
   col: number,
   orientation: Orientation,
   pattern = '',
+  charPos1Based: number | null = null,
 ): CellSlotOptionResult {
   const lineIndex = orientation === 'H' ? row : col;
   const pos = orientation === 'H' ? col : row;
@@ -610,7 +637,7 @@ export function getCellSlotOptions(
   let slotStart: number | null = null;
   let slotIndex: number | null = null;
 
-  if (bubble) {
+  if (bubble && charPos1Based === null) {
     const slot = getBubbleSlots(bubble).find((s) => pos >= s.start && pos <= s.end) ?? null;
     if (slot) {
       slotLength = slot.length;
@@ -622,20 +649,38 @@ export function getCellSlotOptions(
   const placedIds = new Set(doc.placements.map((p) => p.wordId));
   const pool = doc.setup.words.filter((w) => {
     if (w.orientation !== orientation) return false;
-    if (slotLength !== null && w.length !== slotLength) return false;
+    if (charPos1Based !== null) {
+      if (w.length < charPos1Based) return false;
+    } else if (slotLength !== null && w.length !== slotLength) {
+      return false;
+    }
     if (pattern.trim() && !matchesWordPattern(w.text, pattern)) return false;
     return true;
   });
 
   const candidates: PlacementCandidate[] = pool.map((w) => {
-    const startRow = orientation === 'H' ? row : (slotStart ?? row);
-    const startCol = orientation === 'H' ? (slotStart ?? col) : col;
+    const startRow =
+      orientation === 'H'
+        ? row
+        : charPos1Based !== null
+          ? row - (charPos1Based - 1)
+          : (slotStart ?? row);
+    const startCol =
+      orientation === 'H'
+        ? charPos1Based !== null
+          ? col - (charPos1Based - 1)
+          : (slotStart ?? col)
+        : col;
     return evaluatePlacementCandidate(doc, w.id, startRow, startCol);
   });
 
-  // Sortierung: gültig & frei zuerst, dann gültig & hier platziert, dann Konflikte (alle bleiben sichtbar!)
+  const sevRank = (sev: ConflictSeverity): number =>
+    sev === 'none' ? 0 : sev === 'soft' ? 1 : 2;
+
+  // Sortierung: none (normal) -> soft (leicht rot) -> hard (abgedunkelt)
   candidates.sort((a, b) => {
-    if (a.hasConflict !== b.hasConflict) return a.hasConflict ? 1 : -1;
+    const sr = sevRank(a.severity) - sevRank(b.severity);
+    if (sr !== 0) return sr;
     const aPlacedElsewhere = placedIds.has(a.word.id) && !a.isAlreadyPlacedHere;
     const bPlacedElsewhere = placedIds.has(b.word.id) && !b.isAlreadyPlacedHere;
     if (aPlacedElsewhere !== bPlacedElsewhere) return aPlacedElsewhere ? 1 : -1;
@@ -650,6 +695,7 @@ export function getCellSlotOptions(
     slotLength,
     slotStart,
     slotIndex,
+    charPos1Based,
     bubble,
     candidates,
   };

@@ -159,7 +159,7 @@ export function renderSetupView(
       </section>
 
       <button type="button" class="btn btn-accent btn-lg" id="setup-next-btn">
-        Weiter zu 2. Constraints →
+        Weiter zu 2. Bubbles →
       </button>
     </aside>
   </div>`;

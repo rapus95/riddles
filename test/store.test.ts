@@ -4,13 +4,20 @@ import {
   addWordLink,
   appendBubbleSlot,
   assignLineBubble,
+  clearCrossToggles,
   clearLineBubble,
   closeAlignDialog,
+  coupleCellIntersection,
+  createBranch,
   createBubble,
+  createBubbleScenario,
   createInitialStore,
   deleteBubble,
+  deleteBubbleScenario,
   deserializeDocument,
+  discardBranch,
   duplicateBubble,
+  duplicateBubbleScenario,
   mergeBubbles,
   movePlacedWord,
   openAlignDialog,
@@ -20,9 +27,17 @@ import {
   removePlacement,
   removeWordLink,
   reorderBubbleSlot,
+  restoreBranch,
   rotateBubbleSlots,
   serializeDocument,
+  setCellCharPos,
+  setClaimMode,
   setFixedLetter,
+  setPlacementCertainty,
+  setScenarioBubbleCount,
+  setVerticalWordLayout,
+  toggleCrossLength,
+  toggleCrossLetter,
   toggleHBarrier,
   toggleVBarrier,
   undo,
@@ -84,12 +99,12 @@ describe('puzzleStore lifecycle', () => {
     expect(s.doc.links.length).toBe(1);
 
     s = placeWordWithCluster(s, 'H:BAHR', 9, 0);
-    expect(s.doc.placements).toContainEqual({ wordId: 'H:BAHR', row: 9, col: 0 });
-    expect(s.doc.placements).toContainEqual({ wordId: 'V:EBEN', row: 8, col: 0 });
+    expect(s.doc.placements).toContainEqual({ wordId: 'H:BAHR', row: 9, col: 0, certainty: 'assumption' });
+    expect(s.doc.placements).toContainEqual({ wordId: 'V:EBEN', row: 8, col: 0, certainty: 'assumption' });
 
     s = movePlacedWord(s, 'H:BAHR', 8, 2);
-    expect(s.doc.placements).toContainEqual({ wordId: 'H:BAHR', row: 8, col: 2 });
-    expect(s.doc.placements).toContainEqual({ wordId: 'V:EBEN', row: 7, col: 2 });
+    expect(s.doc.placements).toContainEqual({ wordId: 'H:BAHR', row: 8, col: 2, certainty: 'assumption' });
+    expect(s.doc.placements).toContainEqual({ wordId: 'V:EBEN', row: 7, col: 2, certainty: 'assumption' });
 
     // Remove single word only
     s = removePlacement(s, 'H:BAHR', false);
@@ -164,5 +179,106 @@ describe('puzzleStore lifecycle', () => {
     s = addWordLink(s, 'H:BAHR', 'V:EBEN', 0, 1);
     expect(s.pendingAlignDialog).toBeNull();
     expect(s.doc.links.length).toBe(1);
+  });
+
+  it('tracks global claimMode on placements, links, and lineBubbles, and toggles certainty', () => {
+    let s = createInitialStore(createPreset168());
+    s = setClaimMode(s, 'fact');
+    expect(s.claimMode).toBe('fact');
+
+    s = createBubble(s, 'H', [4, 5, 5]);
+    const bId = s.activeBubbleId!;
+    s = assignLineBubble(s, 'H', 0, bId);
+    expect(s.doc.lineBubbleCertainty?.H[0]).toBe('fact');
+
+    s = addWordLink(s, 'H:BAHR', 'V:EBEN', 0, 1);
+    expect(s.doc.links[0]?.certainty).toBe('fact');
+
+    s = placeWordWithCluster(s, 'H:BAHR', 9, 0);
+    expect(s.doc.placements.find((p) => p.wordId === 'H:BAHR')?.certainty).toBe('fact');
+
+    s = setPlacementCertainty(s, 'H:BAHR', 'backtracking');
+    expect(s.doc.placements.find((p) => p.wordId === 'H:BAHR')?.certainty).toBe('backtracking');
+  });
+
+  it('supports branch creation, restore (with undo), and discard', () => {
+    let s = createInitialStore(createPreset168());
+    s = placeWordWithCluster(s, 'H:BAHR', 9, 0);
+    s = createBranch(s, 'Testpfad');
+    expect(s.branchSnapshot).not.toBeNull();
+
+    s = placeWordWithCluster(s, 'H:ARNO', 0, 0);
+    expect(s.doc.placements.length).toBe(2);
+
+    s = restoreBranch(s);
+    expect(s.branchSnapshot).toBeNull();
+    expect(s.doc.placements.map((p) => p.wordId)).toEqual(['H:BAHR']);
+
+    // Restore itself is undoable
+    s = undo(s);
+    expect(s.doc.placements.length).toBe(2);
+
+    s = createBranch(s);
+    s = discardBranch(s);
+    expect(s.branchSnapshot).toBeNull();
+    expect(s.doc.placements.length).toBe(2);
+  });
+
+  it('couples intersecting unlinked H+V words at a cell', () => {
+    let s = createInitialStore(createPreset168());
+    s = placeWordWithCluster(s, 'H:BAHR', 9, 0);
+    s = placeWordWithCluster(s, 'V:EBEN', 8, 0);
+    expect(s.doc.links.length).toBe(0);
+
+    // No intersection at (0, 0) -> no-op
+    expect(coupleCellIntersection(s, 0, 0).doc.links.length).toBe(0);
+
+    // Valid B intersection at (9, 0) -> couples BAHR[0] × EBEN[1]
+    s = setClaimMode(s, 'fact');
+    s = coupleCellIntersection(s, 9, 0);
+    expect(s.doc.links.length).toBe(1);
+    expect(s.doc.links[0]).toMatchObject({
+      hWordId: 'H:BAHR',
+      vWordId: 'V:EBEN',
+      hIndex: 0,
+      vIndex: 1,
+      certainty: 'fact',
+    });
+  });
+
+  it('manages bubble combinatorics scenarios, cross toggles, vertical toggle, and charPos', () => {
+    let s = createInitialStore(createPreset168());
+    s = createBubble(s, 'H', [5, 5, 4]);
+    const bId = s.activeBubbleId!;
+
+    s = createBubbleScenario(s, 'H', 'Option A');
+    const sId = s.activeScenarioIdH!;
+    expect(sId).toBeTruthy();
+
+    s = setScenarioBubbleCount(s, sId, bId, 9);
+    expect(s.doc.bubbleScenarios?.find((x) => x.id === sId)?.counts[bId]).toBe(9);
+
+    s = duplicateBubbleScenario(s, sId);
+    expect(s.doc.bubbleScenarios?.length).toBe(2);
+
+    const parsed = deserializeDocument(serializeDocument(s.doc));
+    expect(parsed?.bubbleScenarios?.length).toBe(2);
+
+    s = deleteBubbleScenario(s, sId);
+    expect(s.doc.bubbleScenarios?.length).toBe(1);
+
+    s = toggleCrossLetter(s, 'B');
+    s = toggleCrossLetter(s, 'r');
+    s = toggleCrossLength(s, 4);
+    expect(s.crossToggleLetters).toEqual(['B', 'R']);
+    expect(s.crossToggleLengths).toEqual([4]);
+    s = clearCrossToggles(s);
+    expect(s.crossToggleLetters).toEqual([]);
+    expect(s.crossToggleLengths).toEqual([]);
+
+    s = setVerticalWordLayout(s, true);
+    expect(s.verticalWordLayout).toBe(true);
+    s = setCellCharPos(s, 'H', 3);
+    expect(s.cellCharPosH).toBe(3);
   });
 });
