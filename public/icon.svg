@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <rect width="128" height="128" rx="24" fill="#080d1a"/>
+  <rect x="20" y="20" width="88" height="88" rx="10" fill="#111827" stroke="#334155" stroke-width="4"/>
+  <!-- Grid lines -->
+  <path d="M49 20v88M79 20v88M20 49h88M20 79h88" stroke="#334155" stroke-width="3"/>
+  <!-- Highlighted H word cells -->
+  <rect x="22" y="51" width="55" height="26" rx="4" fill="#38bdf8" fill-opacity="0.28"/>
+  <!-- Highlighted V word cells -->
+  <rect x="51" y="22" width="26" height="84" rx="4" fill="#f59e0b" fill-opacity="0.26"/>
+  <!-- Intersection highlight -->
+  <rect x="51" y="51" width="26" height="26" rx="4" fill="#22c55e" fill-opacity="0.38" stroke="#22c55e" stroke-width="2.5"/>
+  <!-- Strong barrier -->
+  <path d="M79 20v29M20 79h29" stroke="#f8fafc" stroke-width="6" stroke-linecap="round"/>
+  <!-- Fixed letter hint -->
+  <text x="64" y="70" text-anchor="middle" font-family="ui-monospace, Consolas, monospace" font-weight="800" font-size="18" fill="#f8fafc">R</text>
+</svg>

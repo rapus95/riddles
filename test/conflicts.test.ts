@@ -1,0 +1,173 @@
+import { describe, expect, it } from 'vitest';
+import {
+  checkVictory,
+  evaluateBubbleOnLine,
+  evaluatePlacementCandidate,
+  getCellSlotOptions,
+} from '../src/model/conflicts.ts';
+import {
+  createDocumentFromSetup,
+  createMiniDemo,
+  createPreset168,
+  getMiniDemoSolution,
+} from '../src/model/presets.ts';
+import type { CombinatoricsBubble, PuzzleDocument } from '../src/model/types.ts';
+
+describe('evaluateBubbleOnLine', () => {
+  it('detects barrier conflict for [5,5,4] on row 0 of #168, allows [4,5,5], flags overflow for [6,5,4]', () => {
+    const doc = createDocumentFromSetup(createPreset168());
+    const badBarrier: CombinatoricsBubble = { id: 'b1', orientation: 'H', slots: [5, 5, 4] };
+    const good: CombinatoricsBubble = { id: 'b2', orientation: 'H', slots: [4, 5, 5] };
+    const overflow: CombinatoricsBubble = { id: 'b3', orientation: 'H', slots: [6, 5, 4] };
+
+    expect(evaluateBubbleOnLine(doc, badBarrier, 'H', 0).some((c) => c.kind === 'bubble_barrier_conflict')).toBe(true);
+    expect(evaluateBubbleOnLine(doc, good, 'H', 0)).toEqual([]);
+    expect(evaluateBubbleOnLine(doc, overflow, 'H', 0).some((c) => c.kind === 'bubble_overflow')).toBe(true);
+  });
+
+  it('flags bubble_word_conflict when a 6-letter word is already placed on a line tested with [5,4,3]', () => {
+    const base = createDocumentFromSetup(createPreset168());
+    const doc: PuzzleDocument = {
+      ...base,
+      placements: [{ wordId: 'H:INSEKT', row: 2, col: 0 }],
+    };
+    const bubble543: CombinatoricsBubble = { id: 'b543', orientation: 'H', slots: [5, 4, 3] };
+    const conflicts = evaluateBubbleOnLine(doc, bubble543, 'H', 2);
+    expect(conflicts.some((c) => c.kind === 'bubble_word_conflict')).toBe(true);
+  });
+});
+
+describe('evaluatePlacementCandidate', () => {
+  it('detects direct conflicts: fixed_letter_mismatch, barrier_crossed, out_of_bounds', () => {
+    const doc = createDocumentFromSetup(createPreset168());
+
+    // ARNO at (9,0) clashes with fixed R at (9,3) because ARNO[3]='O'
+    const fixedClash = evaluatePlacementCandidate(doc, 'H:ARNO', 9, 0);
+    expect(fixedClash.hasConflict).toBe(true);
+    expect(fixedClash.conflicts.some((c) => c.kind === 'fixed_letter_mismatch')).toBe(true);
+
+    // 5-letter word DARRE at (0,0) crosses vBarrier '0,3'
+    const barrierClash = evaluatePlacementCandidate(doc, 'H:DARRE', 0, 0);
+    expect(barrierClash.hasConflict).toBe(true);
+    expect(barrierClash.conflicts.some((c) => c.kind === 'barrier_crossed')).toBe(true);
+
+    // EINLASS (7) at col 10 exceeds cols=14
+    const oob = evaluatePlacementCandidate(doc, 'H:EINLASS', 0, 10);
+    expect(oob.hasConflict).toBe(true);
+    expect(oob.conflicts.some((c) => c.kind === 'out_of_bounds')).toBe(true);
+  });
+
+  it('propagates linked cross-word conflicts and allows valid anchored placement', () => {
+    const base = createDocumentFromSetup(createPreset168());
+    const doc: PuzzleDocument = {
+      ...base,
+      links: [
+        { id: 'l1', hWordId: 'H:BAHR', vWordId: 'V:EBEN', hIndex: 0, vIndex: 1 },
+      ],
+    };
+
+    // Valid: BAHR at (9,0) puts EBEN at (8,0) (rows 8..11) and R matches fixed (9,3)
+    const ok = evaluatePlacementCandidate(doc, 'H:BAHR', 9, 0);
+    expect(ok.hasConflict).toBe(false);
+    expect(ok.clusterPlacements).toContainEqual({ wordId: 'H:BAHR', row: 9, col: 0 });
+    expect(ok.clusterPlacements).toContainEqual({ wordId: 'V:EBEN', row: 8, col: 0 });
+
+    // Conflict via cross: BAHR at (0,0) puts EBEN at (-1,0) -> out_of_bounds viaCrossWordId
+    const bad = evaluatePlacementCandidate(doc, 'H:BAHR', 0, 0);
+    expect(bad.hasConflict).toBe(true);
+    expect(
+      bad.conflicts.some(
+        (c) => c.kind === 'out_of_bounds' && c.viaCrossWordId === 'V:EBEN',
+      ),
+    ).toBe(true);
+  });
+
+  it('detects bubble mismatch on a cross-word column when placing an anchored word', () => {
+    const base = createDocumentFromSetup(createPreset168());
+    const colBubble: CombinatoricsBubble = { id: 'bv', orientation: 'V', slots: [5, 4, 3] };
+    const doc: PuzzleDocument = {
+      ...base,
+      bubbles: [colBubble],
+      lineBubbles: { H: {}, V: { 0: 'bv' } },
+      links: [
+        { id: 'l1', hWordId: 'H:BAHR', vWordId: 'V:EBEN', hIndex: 0, vIndex: 1 },
+      ],
+    };
+
+    // BAHR at (9,0) puts EBEN (len 4) at col 0 rows 8..11, which doesn't match slot [9..11] (len 3)
+    const clash = evaluatePlacementCandidate(doc, 'H:BAHR', 9, 0);
+    expect(clash.hasConflict).toBe(true);
+    expect(
+      clash.conflicts.some(
+        (c) => c.kind === 'bubble_slot_mismatch' && c.viaCrossWordId === 'V:EBEN',
+      ),
+    ).toBe(true);
+  });
+});
+
+describe('getCellSlotOptions', () => {
+  it('lists matching length words for active row bubble slot with conflicting ones STILL included and flagged', () => {
+    const base = createDocumentFromSetup(createPreset168());
+    const rowBubble: CombinatoricsBubble = { id: 'bh', orientation: 'H', slots: [4, 5, 5] };
+    const doc: PuzzleDocument = {
+      ...base,
+      bubbles: [rowBubble],
+      lineBubbles: { H: { 0: 'bh' }, V: {} },
+      links: [
+        // BAHR linked with EBEN at B -> impossible on row 0!
+        { id: 'l1', hWordId: 'H:BAHR', vWordId: 'V:EBEN', hIndex: 0, vIndex: 1 },
+      ],
+    };
+
+    const result = getCellSlotOptions(doc, 0, 1, 'H');
+    expect(result.slotLength).toBe(4);
+    expect(result.slotStart).toBe(0);
+    expect(result.slotIndex).toBe(0);
+    expect(result.bubble?.id).toBe('bh');
+    expect(result.candidates.every((c) => c.word.length === 4)).toBe(true);
+
+    const bahr = result.candidates.find((c) => c.word.id === 'H:BAHR');
+    expect(bahr).toBeDefined();
+    expect(bahr!.hasConflict).toBe(true);
+
+    // Valid candidates must appear before conflicting ones
+    const firstConflictIdx = result.candidates.findIndex((c) => c.hasConflict);
+    expect(firstConflictIdx).toBeGreaterThan(0);
+    expect(result.candidates.slice(firstConflictIdx).every((c) => c.hasConflict)).toBe(true);
+  });
+});
+
+describe('checkVictory', () => {
+  it('returns solved=false when incomplete or when conflicts exist, and solved=true when complete and conflict-free', () => {
+    const setup = createMiniDemo();
+    const solution = getMiniDemoSolution();
+
+    const empty = createDocumentFromSetup(setup);
+    expect(checkVictory(empty).solved).toBe(false);
+
+    const partial: PuzzleDocument = {
+      ...empty,
+      placements: solution.slice(0, solution.length - 1),
+    };
+    const partialRes = checkVictory(partial);
+    expect(partialRes.solved).toBe(false);
+    expect(partialRes.uncoveredCells).toBeGreaterThan(0);
+
+    // Introduce 1 conflict by swapping row 0 word to wrong row
+    const conflicting: PuzzleDocument = {
+      ...empty,
+      placements: solution.map((p) =>
+        p.wordId === 'H:BALL' ? { ...p, row: 1 } : p,
+      ),
+    };
+    const conflictRes = checkVictory(conflicting);
+    expect(conflictRes.solved).toBe(false);
+    expect(conflictRes.conflictCount).toBeGreaterThan(0);
+
+    const solvedDoc: PuzzleDocument = { ...empty, placements: solution };
+    const solvedRes = checkVictory(solvedDoc);
+    expect(solvedRes.solved).toBe(true);
+    expect(solvedRes.conflictCount).toBe(0);
+    expect(solvedRes.uncoveredCells).toBe(0);
+  });
+});

@@ -1,0 +1,202 @@
+export type Orientation = 'H' | 'V';
+
+/** 0-indizierter Zell- oder Grenzenschlüssel im Format "r,c". */
+export type CellKey = string;
+
+export type WordEntry = {
+  readonly id: string;
+  readonly text: string;
+  readonly orientation: Orientation;
+  readonly length: number;
+};
+
+export type PuzzleSetup = {
+  readonly id: string;
+  readonly name: string;
+  readonly rows: number;
+  readonly cols: number;
+  readonly fixedLetters: Readonly<Record<CellKey, string>>;
+  /** Vertikale Grenze zwischen (r, c) und (r, c + 1), mit 0 <= c < cols - 1. */
+  readonly vBarriers: readonly CellKey[];
+  /** Horizontale Grenze zwischen (r, c) und (r + 1, c), mit 0 <= r < rows - 1. */
+  readonly hBarriers: readonly CellKey[];
+  readonly words: readonly WordEntry[];
+};
+
+/** Geordnete Längen-Folge für eine Zeile (H) oder Spalte (V), z. B. [5, 4, 3]. */
+export type CombinatoricsBubble = {
+  readonly id: string;
+  readonly orientation: Orientation;
+  readonly slots: readonly number[];
+};
+
+/** Explizite Kreuzungsverankerung zwischen einem H- und einem V-Wort. */
+export type WordLink = {
+  readonly id: string;
+  readonly hWordId: string;
+  readonly vWordId: string;
+  readonly hIndex: number;
+  readonly vIndex: number;
+};
+
+export type PlacedWord = {
+  readonly wordId: string;
+  readonly row: number;
+  readonly col: number;
+};
+
+export type LineBubbleAssignments = {
+  readonly H: Readonly<Record<number, string>>;
+  readonly V: Readonly<Record<number, string>>;
+};
+
+export type ClusterMember = {
+  readonly wordId: string;
+  readonly orientation: Orientation;
+  readonly relRow: number;
+  readonly relCol: number;
+};
+
+export type AnchorCluster = {
+  readonly id: string;
+  readonly members: readonly ClusterMember[];
+  readonly linkIds: readonly string[];
+  readonly isConsistent: boolean;
+  readonly inconsistencyReason?: string;
+};
+
+export type ConflictKind =
+  | 'out_of_bounds'
+  | 'fixed_letter_mismatch'
+  | 'letter_mismatch'
+  | 'same_orientation_overlap'
+  | 'barrier_crossed'
+  | 'bubble_overflow'
+  | 'bubble_barrier_conflict'
+  | 'bubble_word_conflict'
+  | 'bubble_slot_mismatch'
+  | 'word_already_placed'
+  | 'cluster_inconsistent';
+
+export type ConflictItem = {
+  readonly kind: ConflictKind;
+  readonly message: string;
+  readonly cells: readonly CellKey[];
+  readonly wordId?: string;
+  readonly viaCrossWordId?: string;
+  readonly bubbleId?: string;
+  readonly lineIndex?: number;
+  readonly orientation?: Orientation;
+};
+
+export type PlacementCandidate = {
+  readonly word: WordEntry;
+  readonly startRow: number;
+  readonly startCol: number;
+  readonly clusterPlacements: readonly PlacedWord[];
+  readonly crossCount: number;
+  readonly conflicts: readonly ConflictItem[];
+  readonly hasConflict: boolean;
+  readonly isAlreadyPlacedHere: boolean;
+};
+
+export type VictoryStatus = {
+  readonly solved: boolean;
+  readonly placedH: number;
+  readonly totalH: number;
+  readonly placedV: number;
+  readonly totalV: number;
+  readonly conflictCount: number;
+  readonly uncoveredCells: number;
+  readonly totalCells: number;
+};
+
+export type AppStep = 'setup' | 'constraints' | 'placement';
+
+export type WordStatusFilter = 'all' | 'free' | 'linked' | 'placed';
+
+export type WordFilter = {
+  readonly orientation: 'all' | Orientation;
+  readonly lengths: readonly number[];
+  readonly status: WordStatusFilter;
+  readonly pattern: string;
+};
+
+export type SetupToolMode = 'auto' | 'barrier' | 'letter';
+
+export type PuzzleDocument = {
+  readonly setup: PuzzleSetup;
+  readonly bubbles: readonly CombinatoricsBubble[];
+  readonly links: readonly WordLink[];
+  readonly lineBubbles: LineBubbleAssignments;
+  readonly placements: readonly PlacedWord[];
+};
+
+export type BubbleSlotRange = {
+  readonly slotIndex: number;
+  readonly start: number;
+  readonly length: number;
+  readonly end: number;
+};
+
+export type CellSlotOptionResult = {
+  readonly orientation: Orientation;
+  readonly lineIndex: number;
+  readonly slotLength: number | null;
+  readonly slotStart: number | null;
+  readonly slotIndex: number | null;
+  readonly bubble: CombinatoricsBubble | null;
+  readonly candidates: readonly PlacementCandidate[];
+};
+
+export type SharedCrossing = {
+  readonly hIndex: number;
+  readonly vIndex: number;
+  readonly letter: string;
+};
+
+export type LetterBalanceDiff = {
+  readonly letter: string;
+  readonly countH: number;
+  readonly countV: number;
+};
+
+export type SetupChecksums = {
+  readonly gridCells: number;
+  readonly sumH: number;
+  readonly sumV: number;
+  readonly countH: number;
+  readonly countV: number;
+  readonly lengthCountsH: Readonly<Record<number, number>>;
+  readonly lengthCountsV: Readonly<Record<number, number>>;
+  readonly letterBalanceDiffs: readonly LetterBalanceDiff[];
+  readonly isBalanced: boolean;
+};
+
+export type GridEvaluation = {
+  readonly conflicts: readonly ConflictItem[];
+  readonly conflictCells: ReadonlySet<CellKey>;
+  readonly conflictWordIds: ReadonlySet<string>;
+  readonly conflictLineKeys: ReadonlySet<string>;
+  readonly letters: Readonly<Record<CellKey, readonly { readonly letter: string; readonly orientation: Orientation; readonly wordId: string }[]>>;
+  readonly victory: VictoryStatus;
+};
+
+export type PendingCrossPicker = {
+  readonly hWordId: string;
+  readonly vWordId: string;
+  readonly crossings: readonly SharedCrossing[];
+};
+
+export function cellKey(r: number, c: number): CellKey {
+  return `${r},${c}`;
+}
+
+export function parseCellKey(key: CellKey): readonly [number, number] {
+  const parts = key.split(',');
+  return [Number(parts[0] ?? 0), Number(parts[1] ?? 0)];
+}
+
+export function lineKey(orientation: Orientation, index: number): string {
+  return `${orientation}:${index}`;
+}

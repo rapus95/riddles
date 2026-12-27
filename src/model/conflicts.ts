@@ -1,0 +1,660 @@
+import { buildAnchorClusters, getClusterForWord, projectClusterPlacement } from './clusters.ts';
+import { matchesWordPattern } from './parser.ts';
+import {
+  cellKey,
+  lineKey,
+  type BubbleSlotRange,
+  type CellKey,
+  type CellSlotOptionResult,
+  type CombinatoricsBubble,
+  type ConflictItem,
+  type GridEvaluation,
+  type Orientation,
+  type PlacedWord,
+  type PlacementCandidate,
+  type PuzzleDocument,
+  type VictoryStatus,
+  type WordEntry,
+} from './types.ts';
+
+function wordMapFromDoc(doc: PuzzleDocument): Map<string, WordEntry> {
+  const map = new Map<string, WordEntry>();
+  for (const w of doc.setup.words) map.set(w.id, w);
+  return map;
+}
+
+export function getBubbleSlots(bubble: CombinatoricsBubble): readonly BubbleSlotRange[] {
+  const slots: BubbleSlotRange[] = [];
+  let cursor = 0;
+  for (let i = 0; i < bubble.slots.length; i += 1) {
+    const length = bubble.slots[i] ?? 0;
+    const end = cursor + length - 1;
+    slots.push({ slotIndex: i, start: cursor, length, end });
+    cursor += length;
+  }
+  return slots;
+}
+
+function getWordCells(word: WordEntry, row: number, col: number): readonly {
+  readonly r: number;
+  readonly c: number;
+  readonly letter: string;
+  readonly key: CellKey;
+}[] {
+  const out: {
+    readonly r: number;
+    readonly c: number;
+    readonly letter: string;
+    readonly key: CellKey;
+  }[] = [];
+  for (let i = 0; i < word.text.length; i += 1) {
+    const r = word.orientation === 'H' ? row : row + i;
+    const c = word.orientation === 'H' ? col + i : col;
+    out.push({ r, c, letter: word.text[i] ?? '', key: cellKey(r, c) });
+  }
+  return out;
+}
+
+function lineLength(doc: PuzzleDocument, orientation: Orientation): number {
+  return orientation === 'H' ? doc.setup.cols : doc.setup.rows;
+}
+
+export function evaluateBubbleOnLine(
+  doc: PuzzleDocument,
+  bubble: CombinatoricsBubble,
+  orientation: Orientation,
+  lineIndex: number,
+): readonly ConflictItem[] {
+  const conflicts: ConflictItem[] = [];
+  const maxLen = lineLength(doc, orientation);
+  const slots = getBubbleSlots(bubble);
+  const totalLen = slots.reduce((acc, s) => acc + s.length, 0);
+
+  if (totalLen > maxLen) {
+    const cells: CellKey[] = [];
+    for (let i = 0; i < maxLen; i += 1) {
+      cells.push(orientation === 'H' ? cellKey(lineIndex, i) : cellKey(i, lineIndex));
+    }
+    conflicts.push({
+      kind: 'bubble_overflow',
+      message: `Bubble ${bubble.slots.join('+')} (Σ ${totalLen}) passt nicht in ${orientation === 'H' ? 'Zeile' : 'Spalte'} ${lineIndex + 1} (Länge ${maxLen})`,
+      cells,
+      bubbleId: bubble.id,
+      lineIndex,
+      orientation,
+    });
+  }
+
+  // Prüfe Setup-Grenzen: eine Grenze MUSS exakt auf einer Slot-Grenze liegen
+  const slotEnds = new Set(slots.map((s) => s.end));
+  if (orientation === 'H') {
+    for (const bKey of doc.setup.vBarriers) {
+      const [br, bc] = bKey.split(',').map(Number);
+      if (br === lineIndex && bc !== undefined && !slotEnds.has(bc) && bc < totalLen - 1) {
+        conflicts.push({
+          kind: 'bubble_barrier_conflict',
+          message: `Bubble ${bubble.slots.join('+')} schneidet Grenze in Z${lineIndex + 1} nach S${bc + 1}`,
+          cells: [cellKey(lineIndex, bc), cellKey(lineIndex, bc + 1)],
+          bubbleId: bubble.id,
+          lineIndex,
+          orientation,
+        });
+      }
+    }
+  } else {
+    for (const bKey of doc.setup.hBarriers) {
+      const [br, bc] = bKey.split(',').map(Number);
+      if (bc === lineIndex && br !== undefined && !slotEnds.has(br) && br < totalLen - 1) {
+        conflicts.push({
+          kind: 'bubble_barrier_conflict',
+          message: `Bubble ${bubble.slots.join('+')} schneidet Grenze in S${lineIndex + 1} nach Z${br + 1}`,
+          cells: [cellKey(br, lineIndex), cellKey(br + 1, lineIndex)],
+          bubbleId: bubble.id,
+          lineIndex,
+          orientation,
+        });
+      }
+    }
+  }
+
+  // Prüfe bereits platzierte Wörter derselben Orientierung auf dieser Linie
+  const words = wordMapFromDoc(doc);
+  for (const p of doc.placements) {
+    const w = words.get(p.wordId);
+    if (!w || w.orientation !== orientation) continue;
+    const onThisLine = orientation === 'H' ? p.row === lineIndex : p.col === lineIndex;
+    if (!onThisLine) continue;
+
+    const start = orientation === 'H' ? p.col : p.row;
+    const matchesSlot = slots.some((s) => s.start === start && s.length === w.length);
+    if (!matchesSlot) {
+      const cells = getWordCells(w, p.row, p.col).map((x) => x.key);
+      conflicts.push({
+        kind: 'bubble_word_conflict',
+        message: `${w.text} (${w.length}er) passt nicht zur Bubble ${bubble.slots.join('+')}`,
+        cells,
+        wordId: w.id,
+        bubbleId: bubble.id,
+        lineIndex,
+        orientation,
+      });
+    }
+  }
+
+  return conflicts;
+}
+
+function checkSinglePlacementAgainstContext(
+  doc: PuzzleDocument,
+  word: WordEntry,
+  row: number,
+  col: number,
+  existingLetters: ReadonlyMap<CellKey, readonly { readonly letter: string; readonly orientation: Orientation; readonly wordId: string }[]>,
+  vBarrierSet: ReadonlySet<CellKey>,
+  hBarrierSet: ReadonlySet<CellKey>,
+  viaCrossWordId?: string,
+): readonly ConflictItem[] {
+  const conflicts: ConflictItem[] = [];
+  const labelPrefix = viaCrossWordId ? `Kreuz ${word.text}: ` : '';
+  const extraCross = viaCrossWordId ? { viaCrossWordId } : {};
+
+  const wordCells = getWordCells(word, row, col);
+  const inBoundKeys: CellKey[] = [];
+
+  for (const wc of wordCells) {
+    const oob = wc.r < 0 || wc.r >= doc.setup.rows || wc.c < 0 || wc.c >= doc.setup.cols;
+    if (oob) {
+      conflicts.push({
+        kind: 'out_of_bounds',
+        message: `${labelPrefix}${word.text} ragt aus dem Gitter (Z${wc.r + 1}·S${wc.c + 1})`,
+        cells: inBoundKeys,
+        wordId: word.id,
+        ...extraCross,
+      });
+      continue;
+    }
+
+    inBoundKeys.push(wc.key);
+
+    const fixed = doc.setup.fixedLetters[wc.key];
+    if (fixed && fixed !== wc.letter) {
+      conflicts.push({
+        kind: 'fixed_letter_mismatch',
+        message: `${labelPrefix}Fixbuchstabe ${fixed} ≠ ${wc.letter} bei Z${wc.r + 1}·S${wc.c + 1}`,
+        cells: [wc.key],
+        wordId: word.id,
+        ...extraCross,
+      });
+    }
+
+    const existing = existingLetters.get(wc.key) ?? [];
+    for (const ex of existing) {
+      if (ex.wordId === word.id) continue;
+      if (ex.orientation === word.orientation) {
+        conflicts.push({
+          kind: 'same_orientation_overlap',
+          message: `${labelPrefix}Überlappung gleicher Richtung bei Z${wc.r + 1}·S${wc.c + 1}`,
+          cells: [wc.key],
+          wordId: word.id,
+          ...extraCross,
+        });
+      } else if (ex.letter !== wc.letter) {
+        conflicts.push({
+          kind: 'letter_mismatch',
+          message: `${labelPrefix}${ex.letter} ≠ ${wc.letter} bei Z${wc.r + 1}·S${wc.c + 1}`,
+          cells: [wc.key],
+          wordId: word.id,
+          ...extraCross,
+        });
+      }
+    }
+  }
+
+  // Innere Grenzen prüfen
+  for (let i = 0; i < wordCells.length - 1; i += 1) {
+    const cur = wordCells[i]!;
+    const next = wordCells[i + 1]!;
+    if (
+      cur.r < 0 ||
+      cur.r >= doc.setup.rows ||
+      cur.c < 0 ||
+      cur.c >= doc.setup.cols ||
+      next.r < 0 ||
+      next.r >= doc.setup.rows ||
+      next.c < 0 ||
+      next.c >= doc.setup.cols
+    ) {
+      continue;
+    }
+
+    if (word.orientation === 'H' && vBarrierSet.has(cur.key)) {
+      conflicts.push({
+        kind: 'barrier_crossed',
+        message: `${labelPrefix}${word.text} kreuzt Grenze nach Z${cur.r + 1}·S${cur.c + 1}`,
+        cells: [cur.key, next.key],
+        wordId: word.id,
+        ...extraCross,
+      });
+    } else if (word.orientation === 'V' && hBarrierSet.has(cur.key)) {
+      conflicts.push({
+        kind: 'barrier_crossed',
+        message: `${labelPrefix}${word.text} kreuzt Grenze nach Z${cur.r + 1}·S${cur.c + 1}`,
+        cells: [cur.key, next.key],
+        wordId: word.id,
+        ...extraCross,
+      });
+    }
+  }
+
+  // Zugewiesene Zeilen-/Spalten-Bubble prüfen
+  const lineIdx = word.orientation === 'H' ? row : col;
+  const assignedBubbleId =
+    word.orientation === 'H' ? doc.lineBubbles.H[lineIdx] : doc.lineBubbles.V[lineIdx];
+  if (assignedBubbleId) {
+    const bubble = doc.bubbles.find((b) => b.id === assignedBubbleId);
+    if (bubble) {
+      const slots = getBubbleSlots(bubble);
+      const startPos = word.orientation === 'H' ? col : row;
+      const matches = slots.some((s) => s.start === startPos && s.length === word.length);
+      if (!matches) {
+        conflicts.push({
+          kind: 'bubble_slot_mismatch',
+          message: `${labelPrefix}${word.text} (${word.length}er) passt nicht in ${word.orientation === 'H' ? 'Z' : 'S'}${lineIdx + 1}-Bubble (${bubble.slots.join('+')})`,
+          cells: inBoundKeys,
+          wordId: word.id,
+          bubbleId: bubble.id,
+          lineIndex: lineIdx,
+          orientation: word.orientation,
+          ...extraCross,
+        });
+      }
+    }
+  }
+
+  return conflicts;
+}
+
+export function evaluatePlacementCandidate(
+  doc: PuzzleDocument,
+  wordId: string,
+  startRow: number,
+  startCol: number,
+): PlacementCandidate {
+  const words = wordMapFromDoc(doc);
+  const word = words.get(wordId);
+  if (!word) {
+    return {
+      word: { id: wordId, text: wordId, orientation: 'H', length: 0 },
+      startRow,
+      startCol,
+      clusterPlacements: [],
+      crossCount: 0,
+      conflicts: [
+        {
+          kind: 'word_already_placed',
+          message: `Unbekanntes Wort: ${wordId}`,
+          cells: [],
+          wordId,
+        },
+      ],
+      hasConflict: true,
+      isAlreadyPlacedHere: false,
+    };
+  }
+
+  const clusters = buildAnchorClusters(doc.setup.words, doc.links);
+  const cluster = getClusterForWord(wordId, clusters);
+  const clusterPlacements = projectClusterPlacement(wordId, startRow, startCol, cluster);
+  const clusterWordIds = new Set(clusterPlacements.map((p) => p.wordId));
+
+  const existingPlacementMap = new Map<string, PlacedWord>();
+  for (const p of doc.placements) {
+    existingPlacementMap.set(p.wordId, p);
+  }
+
+  const existingHere = existingPlacementMap.get(wordId);
+  const isAlreadyPlacedHere =
+    existingHere !== undefined && existingHere.row === startRow && existingHere.col === startCol;
+
+  // Buchstaben aller NICHT zum zu bewegenden Cluster gehörenden platzierten Wörter sammeln
+  const baseLetters = new Map<
+    CellKey,
+    { readonly letter: string; readonly orientation: Orientation; readonly wordId: string }[]
+  >();
+  for (const p of doc.placements) {
+    if (clusterWordIds.has(p.wordId)) continue;
+    const w = words.get(p.wordId);
+    if (!w) continue;
+    for (const wc of getWordCells(w, p.row, p.col)) {
+      if (wc.r < 0 || wc.r >= doc.setup.rows || wc.c < 0 || wc.c >= doc.setup.cols) continue;
+      let list = baseLetters.get(wc.key);
+      if (!list) {
+        list = [];
+        baseLetters.set(wc.key, list);
+      }
+      list.push({ letter: wc.letter, orientation: w.orientation, wordId: w.id });
+    }
+  }
+
+  const vBarrierSet = new Set(doc.setup.vBarriers);
+  const hBarrierSet = new Set(doc.setup.hBarriers);
+  const conflicts: ConflictItem[] = [];
+
+  if (cluster && !cluster.isConsistent) {
+    conflicts.push({
+      kind: 'cluster_inconsistent',
+      message: cluster.inconsistencyReason ?? 'Widersprüchlicher Anker-Cluster',
+      cells: [],
+      wordId,
+    });
+  }
+
+  // Prüfe auch, ob ein verankertes Mitglied bereits an anderer Stelle platziert ist
+  for (const cp of clusterPlacements) {
+    const w = words.get(cp.wordId);
+    if (!w) continue;
+    const viaCrossWordId = cp.wordId === wordId ? undefined : cp.wordId;
+    const prev = existingPlacementMap.get(cp.wordId);
+    if (prev && (prev.row !== cp.row || prev.col !== cp.col) && !isAlreadyPlacedHere) {
+      if (cp.wordId !== wordId) {
+        conflicts.push({
+          kind: 'word_already_placed',
+          message: `Verankertes Wort ${w.text} liegt bereits bei Z${prev.row + 1}·S${prev.col + 1}`,
+          cells: getWordCells(w, prev.row, prev.col).map((x) => x.key),
+          wordId: w.id,
+          viaCrossWordId: w.id,
+        });
+      }
+    }
+
+    conflicts.push(
+      ...checkSinglePlacementAgainstContext(
+        doc,
+        w,
+        cp.row,
+        cp.col,
+        baseLetters,
+        vBarrierSet,
+        hBarrierSet,
+        viaCrossWordId,
+      ),
+    );
+  }
+
+  return {
+    word,
+    startRow,
+    startCol,
+    clusterPlacements,
+    crossCount: Math.max(0, clusterPlacements.length - 1),
+    conflicts,
+    hasConflict: conflicts.length > 0,
+    isAlreadyPlacedHere,
+  };
+}
+
+export function evaluateGridState(doc: PuzzleDocument): GridEvaluation {
+  const words = wordMapFromDoc(doc);
+  const vBarrierSet = new Set(doc.setup.vBarriers);
+  const hBarrierSet = new Set(doc.setup.hBarriers);
+
+  const lettersMutable = new Map<
+    CellKey,
+    { readonly letter: string; readonly orientation: Orientation; readonly wordId: string }[]
+  >();
+  const conflicts: ConflictItem[] = [];
+  const conflictCells = new Set<CellKey>();
+  const conflictWordIds = new Set<string>();
+  const conflictLineKeys = new Set<string>();
+
+  const recordConflict = (c: ConflictItem): void => {
+    conflicts.push(c);
+    for (const k of c.cells) conflictCells.add(k);
+    if (c.wordId) conflictWordIds.add(c.wordId);
+    if (c.viaCrossWordId) conflictWordIds.add(c.viaCrossWordId);
+    if (c.orientation !== undefined && c.lineIndex !== undefined) {
+      conflictLineKeys.add(lineKey(c.orientation, c.lineIndex));
+    }
+  };
+
+  // Bubble-Konflikte je Linie
+  for (const orientation of ['H', 'V'] as const) {
+    const map = doc.lineBubbles[orientation];
+    for (const [idxStr, bubbleId] of Object.entries(map)) {
+      const idx = Number(idxStr);
+      const bubble = doc.bubbles.find((b) => b.id === bubbleId);
+      if (!bubble) continue;
+      for (const c of evaluateBubbleOnLine(doc, bubble, orientation, idx)) {
+        recordConflict(c);
+      }
+    }
+  }
+
+  // Alle platzierten Wörter eintragen und prüfen
+  const placedIds = new Set<string>();
+  let placedH = 0;
+  let placedV = 0;
+
+  for (const p of doc.placements) {
+    const w = words.get(p.wordId);
+    if (!w) continue;
+    if (placedIds.has(w.id)) {
+      recordConflict({
+        kind: 'word_already_placed',
+        message: `${w.text} ist mehrfach platziert`,
+        cells: [],
+        wordId: w.id,
+      });
+      continue;
+    }
+    placedIds.add(w.id);
+    if (w.orientation === 'H') placedH += 1;
+    else placedV += 1;
+
+    const wordCells = getWordCells(w, p.row, p.col);
+    const inBoundKeys: CellKey[] = [];
+
+    for (const wc of wordCells) {
+      if (wc.r < 0 || wc.r >= doc.setup.rows || wc.c < 0 || wc.c >= doc.setup.cols) {
+        recordConflict({
+          kind: 'out_of_bounds',
+          message: `${w.text} ragt aus dem Gitter (Z${wc.r + 1}·S${wc.c + 1})`,
+          cells: inBoundKeys,
+          wordId: w.id,
+        });
+        continue;
+      }
+      inBoundKeys.push(wc.key);
+
+      const fixed = doc.setup.fixedLetters[wc.key];
+      if (fixed && fixed !== wc.letter) {
+        recordConflict({
+          kind: 'fixed_letter_mismatch',
+          message: `Fixbuchstabe ${fixed} ≠ ${wc.letter} (${w.text}, Z${wc.r + 1}·S${wc.c + 1})`,
+          cells: [wc.key],
+          wordId: w.id,
+        });
+      }
+
+      let list = lettersMutable.get(wc.key);
+      if (!list) {
+        list = [];
+        lettersMutable.set(wc.key, list);
+      }
+      for (const prev of list) {
+        if (prev.orientation === w.orientation) {
+          recordConflict({
+            kind: 'same_orientation_overlap',
+            message: `Überlappung ${prev.wordId} / ${w.id} bei Z${wc.r + 1}·S${wc.c + 1}`,
+            cells: [wc.key],
+            wordId: w.id,
+          });
+        } else if (prev.letter !== wc.letter) {
+          recordConflict({
+            kind: 'letter_mismatch',
+            message: `Konflikt ${prev.letter} ≠ ${wc.letter} bei Z${wc.r + 1}·S${wc.c + 1}`,
+            cells: [wc.key],
+            wordId: w.id,
+          });
+        }
+      }
+      list.push({ letter: wc.letter, orientation: w.orientation, wordId: w.id });
+    }
+
+    // Innere Grenzen prüfen
+    for (let i = 0; i < wordCells.length - 1; i += 1) {
+      const cur = wordCells[i]!;
+      const next = wordCells[i + 1]!;
+      if (
+        cur.r < 0 ||
+        cur.r >= doc.setup.rows ||
+        cur.c < 0 ||
+        cur.c >= doc.setup.cols ||
+        next.r < 0 ||
+        next.r >= doc.setup.rows ||
+        next.c < 0 ||
+        next.c >= doc.setup.cols
+      ) {
+        continue;
+      }
+      if (w.orientation === 'H' && vBarrierSet.has(cur.key)) {
+        recordConflict({
+          kind: 'barrier_crossed',
+          message: `${w.text} kreuzt Grenze nach Z${cur.r + 1}·S${cur.c + 1}`,
+          cells: [cur.key, next.key],
+          wordId: w.id,
+        });
+      } else if (w.orientation === 'V' && hBarrierSet.has(cur.key)) {
+        recordConflict({
+          kind: 'barrier_crossed',
+          message: `${w.text} kreuzt Grenze nach Z${cur.r + 1}·S${cur.c + 1}`,
+          cells: [cur.key, next.key],
+          wordId: w.id,
+        });
+      }
+    }
+  }
+
+  // Verankerte Link-Konsistenz (falls User später Links verändert)
+  const placementMap = new Map<string, PlacedWord>();
+  for (const p of doc.placements) placementMap.set(p.wordId, p);
+  for (const cluster of buildAnchorClusters(doc.setup.words, doc.links)) {
+    if (!cluster.isConsistent) {
+      recordConflict({
+        kind: 'cluster_inconsistent',
+        message: cluster.inconsistencyReason ?? 'Widersprüchlicher Anker-Cluster',
+        cells: [],
+      });
+    }
+  }
+
+  // Abdeckung zählen
+  const totalCells = Math.max(0, doc.setup.rows) * Math.max(0, doc.setup.cols);
+  const letters: Record<CellKey, readonly { readonly letter: string; readonly orientation: Orientation; readonly wordId: string }[]> = {};
+  let coveredBoth = 0;
+  for (const [k, entries] of lettersMutable.entries()) {
+    letters[k] = entries;
+    const hasH = entries.some((e) => e.orientation === 'H');
+    const hasV = entries.some((e) => e.orientation === 'V');
+    if (hasH && hasV) coveredBoth += 1;
+  }
+
+  const totalH = doc.setup.words.filter((w) => w.orientation === 'H').length;
+  const totalV = doc.setup.words.filter((w) => w.orientation === 'V').length;
+  const uncoveredCells = Math.max(0, totalCells - coveredBoth);
+
+  const solved =
+    totalCells > 0 &&
+    totalH > 0 &&
+    totalV > 0 &&
+    placedH === totalH &&
+    placedV === totalV &&
+    conflicts.length === 0 &&
+    uncoveredCells === 0;
+
+  const victory: VictoryStatus = {
+    solved,
+    placedH,
+    totalH,
+    placedV,
+    totalV,
+    conflictCount: conflicts.length,
+    uncoveredCells,
+    totalCells,
+  };
+
+  return {
+    conflicts,
+    conflictCells,
+    conflictWordIds,
+    conflictLineKeys,
+    letters,
+    victory,
+  };
+}
+
+export function getCellSlotOptions(
+  doc: PuzzleDocument,
+  row: number,
+  col: number,
+  orientation: Orientation,
+  pattern = '',
+): CellSlotOptionResult {
+  const lineIndex = orientation === 'H' ? row : col;
+  const pos = orientation === 'H' ? col : row;
+  const bubbleId =
+    orientation === 'H' ? doc.lineBubbles.H[lineIndex] : doc.lineBubbles.V[lineIndex];
+  const bubble = bubbleId ? (doc.bubbles.find((b) => b.id === bubbleId) ?? null) : null;
+
+  let slotLength: number | null = null;
+  let slotStart: number | null = null;
+  let slotIndex: number | null = null;
+
+  if (bubble) {
+    const slot = getBubbleSlots(bubble).find((s) => pos >= s.start && pos <= s.end) ?? null;
+    if (slot) {
+      slotLength = slot.length;
+      slotStart = slot.start;
+      slotIndex = slot.slotIndex;
+    }
+  }
+
+  const placedIds = new Set(doc.placements.map((p) => p.wordId));
+  const pool = doc.setup.words.filter((w) => {
+    if (w.orientation !== orientation) return false;
+    if (slotLength !== null && w.length !== slotLength) return false;
+    if (pattern.trim() && !matchesWordPattern(w.text, pattern)) return false;
+    return true;
+  });
+
+  const candidates: PlacementCandidate[] = pool.map((w) => {
+    const startRow = orientation === 'H' ? row : (slotStart ?? row);
+    const startCol = orientation === 'H' ? (slotStart ?? col) : col;
+    return evaluatePlacementCandidate(doc, w.id, startRow, startCol);
+  });
+
+  // Sortierung: gültig & frei zuerst, dann gültig & hier platziert, dann Konflikte (alle bleiben sichtbar!)
+  candidates.sort((a, b) => {
+    if (a.hasConflict !== b.hasConflict) return a.hasConflict ? 1 : -1;
+    const aPlacedElsewhere = placedIds.has(a.word.id) && !a.isAlreadyPlacedHere;
+    const bPlacedElsewhere = placedIds.has(b.word.id) && !b.isAlreadyPlacedHere;
+    if (aPlacedElsewhere !== bPlacedElsewhere) return aPlacedElsewhere ? 1 : -1;
+    if (a.isAlreadyPlacedHere !== b.isAlreadyPlacedHere) return a.isAlreadyPlacedHere ? -1 : 1;
+    if (a.crossCount !== b.crossCount) return b.crossCount - a.crossCount;
+    return a.word.text.localeCompare(b.word.text);
+  });
+
+  return {
+    orientation,
+    lineIndex,
+    slotLength,
+    slotStart,
+    slotIndex,
+    bubble,
+    candidates,
+  };
+}
+
+export function checkVictory(doc: PuzzleDocument): VictoryStatus {
+  return evaluateGridState(doc).victory;
+}
