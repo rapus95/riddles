@@ -286,7 +286,7 @@ function renderMatrixSection(state: StoreState, orient: Orientation): string {
                  const ev = evaluateBubbleScenario(doc.setup, doc.bubbles, s);
                  const parts = orientBubbles
                    .filter((b) => (s.counts[b.id] ?? 0) > 0)
-                   .map((b) => `${b.slots.join('+')}×${s.counts[b.id]}`)
+                   .map((b) => `${b.slots.join('+')} (${s.counts[b.id]}×)`)
                    .join(' · ');
                  return `<button type="button" class="compare-card ${s.id === activeScenario?.id ? 'is-active' : ''} ${ev.isExact ? 'is-ok' : ev.hasOverflow ? 'is-err' : ''}" data-select-scenario="${orient}:${esc(s.id)}">
                    <strong>${esc(s.name)} ${ev.isExact ? '✓' : ev.hasOverflow ? '!' : ''}</strong>
