@@ -3330,31 +3330,29 @@ textarea:focus {
 
 /* Global Orientation Bar (outside all 4 phases) */
 .global-orient-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 8px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 6px;
   border-radius: 12px;
   border: 1px solid var(--border);
   background: var(--surface);
 }
 
 .global-orient-btn {
-  flex: 1 1 140px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 4px 6px;
   min-height: 40px;
-  padding: 7px 12px;
+  padding: 6px 8px;
   border-radius: 9px;
   border: 1.5px solid var(--border);
   background: var(--surface-3);
   color: var(--muted);
   font-family: inherit;
-  font-size: 0.86rem;
+  font-size: 0.84rem;
   font-weight: 700;
   cursor: pointer;
   transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease;
@@ -3372,6 +3370,13 @@ textarea:focus {
   box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.35);
 }
 
+.global-orient-btn.is-both.is-active {
+  background: linear-gradient(90deg, rgba(14, 116, 144, 0.42), rgba(180, 83, 9, 0.42));
+  border-color: #a78bfa;
+  color: #f8fafc;
+  box-shadow: 0 0 0 1px rgba(167, 139, 250, 0.4);
+}
+
 .global-orient-btn.is-v.is-active {
   background: var(--v-bg);
   border-color: var(--v-color);
@@ -3379,10 +3384,33 @@ textarea:focus {
   box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.35);
 }
 
-.global-orient-note {
-  font-size: 0.74rem;
-  color: var(--muted);
-  padding: 0 4px;
+.lm-section-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lm-section-block + .lm-section-block {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.lm-section-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+@media (max-width: 640px) {
+  .global-orient-btn {
+    padding: 6px 4px;
+    font-size: 0.78rem;
+  }
+
+  .global-orient-btn .orient-tab-meta {
+    display: none;
+  }
 }
 
 /* Permutation toggle, strip & chips */

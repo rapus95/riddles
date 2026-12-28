@@ -382,38 +382,31 @@ function renderCandidateList(
   return { html, meta };
 }
 
-function renderLogicMatrix(state: StoreState): string {
-  const {
-    doc,
-    activeOrientation: orient,
-    placementMatrixMode: mode,
-    matrixPermTarget,
-  } = state;
+function renderLogicMatrixTable(
+  state: StoreState,
+  orient: Orientation,
+  showHeader: boolean,
+): string {
+  const { doc, matrixPermTarget } = state;
   const lineCount = orient === 'H' ? doc.setup.rows : doc.setup.cols;
   const orientBubbles = sortBubblesCanonical(
     doc.bubbles.filter((b) => b.orientation === orient),
   );
-
-  const toolbarHtml = `<div class="logic-matrix-toolbar">
-    <div class="tool-pills">
-      <button type="button" class="pill-btn pill-sm ${mode === 'exclude' ? 'is-active is-mode-excl' : ''}" data-matrix-mode="exclude">✕ Ausschließen</button>
-      <button type="button" class="pill-btn pill-sm ${mode === 'assign' ? 'is-active is-mode-assign' : ''}" data-matrix-mode="assign">✓ Zuweisen</button>
-      <button type="button" class="pill-btn pill-sm ${mode === 'perms' ? 'is-active is-mode-perms' : ''}" data-matrix-mode="perms">⊞ Perm.</button>
-    </div>
-  </div>`;
+  const subHead = showHeader
+    ? `<div class="lm-section-head">
+         <span class="orient-badge ${orient === 'H' ? 'is-h' : 'is-v'}">${orient === 'H' ? `Horizontal · ${lineCount} Z` : `Vertikal · ${lineCount} S`}</span>
+       </div>`
+    : '';
 
   if (orientBubbles.length === 0) {
-    return `<div class="logic-matrix-wrap">
-      ${toolbarHtml}
+    return `<div class="lm-section-block">
+      ${subHead}
       <p class="muted small">Keine ${orient === 'H' ? 'horizontalen' : 'vertikalen'} Bubbles angelegt.</p>
     </div>`;
   }
 
   let permDrawerHtml = '';
-  if (
-    matrixPermTarget &&
-    matrixPermTarget.orientation === orient
-  ) {
+  if (matrixPermTarget && matrixPermTarget.orientation === orient) {
     const summary = summarizeLineWorldlines(
       doc,
       matrixPermTarget.orientation,
@@ -425,7 +418,7 @@ function renderLogicMatrix(state: StoreState): string {
       permDrawerHtml = `<div class="lm-perm-drawer">
         <div class="lm-perm-drawer-head">
           <strong class="mono-num">${orient === 'H' ? 'Z' : 'S'}${matrixPermTarget.lineIndex + 1} × ${esc(cand.bubble.slots.join('+'))} (${cand.openOrderCount}/${cand.viableOrderCount} offen)</strong>
-          <button type="button" class="btn btn-ghost btn-xs" id="btn-close-perm-drawer">×</button>
+          <button type="button" class="btn btn-ghost btn-xs" data-close-perm-drawer="1">×</button>
         </div>
         ${renderPermutationStrip(
           orient,
@@ -529,11 +522,10 @@ function renderLogicMatrix(state: StoreState): string {
     </tr>`;
   }).join('');
 
-  return `<div class="logic-matrix-wrap">
-    ${toolbarHtml}
+  return `<div class="lm-section-block">
+    ${subHead}
     ${permDrawerHtml}
-    <p class="muted small lm-legend">Kopfzeile ins Gitter ziehen · <code>—</code> unmöglich · <code>✕</code> aus · <code>2/3</code> Perm. offen · <code>1!</code> eindeutig · Rechtsklick schließt aus</p>
-    <div class="matrix-scroll" data-scroll-key="placement-matrix">
+    <div class="matrix-scroll" data-scroll-key="placement-matrix-${orient}">
       <table class="logic-matrix-table">
         <thead>
           <tr>
@@ -554,6 +546,27 @@ function renderLogicMatrix(state: StoreState): string {
         <tbody>${rowsHtml}</tbody>
       </table>
     </div>
+  </div>`;
+}
+
+function renderLogicMatrix(
+  state: StoreState,
+  visibleOrientations: readonly Orientation[],
+): string {
+  const { placementMatrixMode: mode } = state;
+  const toolbarHtml = `<div class="logic-matrix-toolbar">
+    <div class="tool-pills">
+      <button type="button" class="pill-btn pill-sm ${mode === 'exclude' ? 'is-active is-mode-excl' : ''}" data-matrix-mode="exclude">✕ Ausschließen</button>
+      <button type="button" class="pill-btn pill-sm ${mode === 'assign' ? 'is-active is-mode-assign' : ''}" data-matrix-mode="assign">✓ Zuweisen</button>
+      <button type="button" class="pill-btn pill-sm ${mode === 'perms' ? 'is-active is-mode-perms' : ''}" data-matrix-mode="perms">⊞ Perm.</button>
+    </div>
+  </div>`;
+
+  const showHeaders = visibleOrientations.length > 1;
+  return `<div class="logic-matrix-wrap">
+    ${toolbarHtml}
+    <p class="muted small lm-legend">Kopfzeile ins Gitter ziehen · <code>—</code> unmöglich · <code>✕</code> aus · <code>2/3</code> Perm. offen · <code>1!</code> eindeutig · Rechtsklick schließt aus</p>
+    ${visibleOrientations.map((o) => renderLogicMatrixTable(state, o, showHeaders)).join('')}
   </div>`;
 }
 
@@ -578,32 +591,63 @@ export function renderPlacementView(
   const placedIds = new Set(placedMap.keys());
   const clusters = buildAnchorClusters(doc.setup.words, doc.links);
 
-  const orientBubblesCount = doc.bubbles.filter(
-    (b) => b.orientation === activeOrientation,
+  const visibleOrientations: readonly Orientation[] =
+    activeOrientation === 'both' ? ['H', 'V'] : [activeOrientation];
+  const orientBubblesCount = doc.bubbles.filter((b) =>
+    visibleOrientations.includes(b.orientation),
   ).length;
-  const activeCharPos = activeOrientation === 'H' ? cellCharPosH : cellCharPosV;
-  const activeCellOptions = selectedCell
-    ? getCellSlotOptions(
-        doc,
-        selectedCell[0],
-        selectedCell[1],
-        activeOrientation,
-        filter.pattern,
-        activeCharPos,
-      )
-    : null;
 
   const candidateLookup = new Map<string, PlacementCandidate>();
-  for (const c of activeCellOptions?.candidates ?? []) {
-    candidateLookup.set(`${c.word.id}@${c.startRow},${c.startCol}`, c);
-  }
-
-  const maxLenActive = Math.max(
-    1,
-    ...doc.setup.words
-      .filter((w) => w.orientation === activeOrientation)
-      .map((w) => w.length),
-  );
+  const slotSectionsHtml = selectedCell
+    ? visibleOrientations
+        .map((orient) => {
+          const charPos = orient === 'H' ? cellCharPosH : cellCharPosV;
+          const opts = getCellSlotOptions(
+            doc,
+            selectedCell[0],
+            selectedCell[1],
+            orient,
+            filter.pattern,
+            charPos,
+          );
+          for (const c of opts.candidates) {
+            candidateLookup.set(`${c.word.id}@${c.startRow},${c.startCol}`, c);
+          }
+          const maxLen = Math.max(
+            1,
+            ...doc.setup.words
+              .filter((w) => w.orientation === orient)
+              .map((w) => w.length),
+          );
+          const lineIdx = orient === 'H' ? selectedCell[0] : selectedCell[1];
+          const bPicker = renderBubblePickerForLine(orient, lineIdx, state);
+          const cList = renderCandidateList(
+            opts.candidates,
+            placedIds,
+            orient,
+            wordMap,
+            state.claimMode,
+          );
+          const title =
+            orient === 'H'
+              ? `Horizontal · Z${selectedCell[0] + 1}${cellCharPosH ? ` · Stelle ${cellCharPosH}` : opts.slotLength ? ` · Slot ${opts.slotLength}er (ab S${(opts.slotStart ?? 0) + 1})` : ' · frei'}`
+              : `Vertikal · S${selectedCell[1] + 1}${cellCharPosV ? ` · Stelle ${cellCharPosV}` : opts.slotLength ? ` · Slot ${opts.slotLength}er (ab Z${(opts.slotStart ?? 0) + 1})` : ' · frei'}`;
+          return `<section class="slot-section ${orient === 'H' ? 'is-h' : 'is-v'}">
+            <div class="slot-section-head">
+              <strong class="${orient === 'H' ? 'is-h-title' : 'is-v-title'}">${title}</strong>
+              <div class="slot-head-right">
+                ${bPicker.meta}
+                ${cList.meta}
+                ${opts.bubble ? `<button type="button" class="btn btn-ghost btn-xs" data-clear-line-btn="${orient}:${lineIdx}">Bubble ×</button>` : ''}
+              </div>
+            </div>
+            ${renderCharPosButtons(orient, maxLen, charPos)}
+            ${bPicker.html}
+            ${cList.html}
+          </section>`;
+        })
+        .join('')
+    : '';
 
   const wordsInSelectedCell = selectedCell
     ? (evalState.letters[`${selectedCell[0]},${selectedCell[1]}`] ?? [])
@@ -650,24 +694,6 @@ export function renderPlacementView(
          </div>`
       : '';
 
-  const activeLineIndex = selectedCell
-    ? activeOrientation === 'H'
-      ? selectedCell[0]
-      : selectedCell[1]
-    : 0;
-  const bubblePicker = selectedCell
-    ? renderBubblePickerForLine(activeOrientation, activeLineIndex, state)
-    : null;
-  const candList = selectedCell
-    ? renderCandidateList(
-        activeCellOptions?.candidates ?? [],
-        placedIds,
-        activeOrientation,
-        wordMap,
-        state.claimMode,
-      )
-    : null;
-
   const clusterChipsHtml =
     clusters.length > 0
       ? `<div class="tray-cluster-section">
@@ -690,16 +716,10 @@ export function renderPlacementView(
          </div>`
       : '';
 
-  const slotTitle = selectedCell
-    ? activeOrientation === 'H'
-      ? `Horizontal · Z${selectedCell[0] + 1}${cellCharPosH ? ` · Stelle ${cellCharPosH}` : activeCellOptions?.slotLength ? ` · Slot ${activeCellOptions.slotLength}er (ab S${(activeCellOptions.slotStart ?? 0) + 1})` : ' · frei'}`
-      : `Vertikal · S${selectedCell[1] + 1}${cellCharPosV ? ` · Stelle ${cellCharPosV}` : activeCellOptions?.slotLength ? ` · Slot ${activeCellOptions.slotLength}er (ab Z${(activeCellOptions.slotStart ?? 0) + 1})` : ' · frei'}`
-    : '';
-
   const cellTabHtml = !selectedCell
     ? `<div class="empty-hint">
          <p><strong>Tippe auf eine Zelle im Gitter</strong>, um Zeichenstelle, Bubbles, Permutationen und Wort-Kandidaten zu sehen.</p>
-         <p class="muted small">Die Richtung wechselst du oben global zwischen <strong>Horizontal</strong> und <strong>Vertikal</strong>. Mit <strong>×</strong> rechts am Chip (oder Rechtsklick) streichst du Weltlinien.</p>
+         <p class="muted small">Die Ansicht wechselst du oben global zwischen <strong>Horizontal</strong>, <strong>H + V</strong> und <strong>Vertikal</strong>. Mit <strong>×</strong> rechts am Chip (oder Rechtsklick) streichst du Weltlinien.</p>
        </div>
        ${clusterChipsHtml}`
     : `<div class="cell-inspector">
@@ -739,19 +759,7 @@ export function renderPlacementView(
              : ''
          }
 
-         <section class="slot-section ${activeOrientation === 'H' ? 'is-h' : 'is-v'}">
-           <div class="slot-section-head">
-             <strong class="${activeOrientation === 'H' ? 'is-h-title' : 'is-v-title'}">${slotTitle}</strong>
-             <div class="slot-head-right">
-               ${bubblePicker?.meta ?? ''}
-               ${candList?.meta ?? ''}
-               ${activeCellOptions?.bubble ? `<button type="button" class="btn btn-ghost btn-xs" data-clear-line-btn="${activeOrientation}:${activeLineIndex}">Bubble ×</button>` : ''}
-             </div>
-           </div>
-           ${renderCharPosButtons(activeOrientation, maxLenActive, activeCharPos)}
-           ${bubblePicker?.html ?? ''}
-           ${candList?.html ?? ''}
-         </section>
+         ${slotSectionsHtml}
        </div>`;
 
   const bubblesTabHtml =
@@ -761,7 +769,7 @@ export function renderPlacementView(
            <button type="button" class="btn btn-secondary btn-sm" id="jump-to-bubbles">Zu 2. Bubbles →</button>
          </div>`
       : `<div class="tray-bubbles-list">
-           ${renderLogicMatrix(state)}
+           ${renderLogicMatrix(state, visibleOrientations)}
          </div>`;
 
   container.innerHTML = `<div class="workspace-grid placement-layout">
@@ -809,6 +817,7 @@ export function renderPlacementView(
     const prevTop = prevScroller?.scrollTop ?? 0;
     renderGridCanvas(gridHost, doc, {
       mode: 'placement',
+      orientationFacet: activeOrientation,
       selectedCell,
       ghostCandidate: activeGhost,
       highlightLine: activeHighlightLine,
@@ -877,8 +886,8 @@ export function renderPlacementView(
   container.querySelector('#btn-couple-cell')?.addEventListener('click', () => {
     if (selectedCell) cb.onCoupleCellIntersection(selectedCell[0], selectedCell[1]);
   });
-  container.querySelector('#btn-close-perm-drawer')?.addEventListener('click', () => {
-    cb.onSetMatrixPermTarget(null);
+  container.querySelectorAll<HTMLButtonElement>('[data-close-perm-drawer]').forEach((btn) => {
+    btn.addEventListener('click', () => cb.onSetMatrixPermTarget(null));
   });
 
   const inp = container.querySelector<HTMLInputElement>('#placement-pattern-input');

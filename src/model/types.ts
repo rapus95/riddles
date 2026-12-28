@@ -1,5 +1,7 @@
 export type Orientation = 'H' | 'V';
 
+export type OrientationFacet = Orientation | 'both';
+
 /** 0-indizierter Zell- oder Grenzenschlüssel im Format "r,c". */
 export type CellKey = string;
 

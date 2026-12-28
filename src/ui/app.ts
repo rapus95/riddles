@@ -1,6 +1,6 @@
 import { buildAlignPiece, hasAnyPossibleAlignment } from '../model/clusters.ts';
 import { checkVictory } from '../model/conflicts.ts';
-import type { AppStep, ClaimCertainty, Orientation } from '../model/types.ts';
+import type { AppStep, ClaimCertainty, OrientationFacet } from '../model/types.ts';
 import {
   addWordLink,
   appendBubbleSlot,
@@ -176,11 +176,6 @@ export function mountApp(root: HTMLElement): void {
          <button type="button" class="btn btn-ghost btn-sm" id="btn-discard-branch" title="Branch-Tag verwerfen und aktuellen Stand behalten">✓</button>`
       : `<button type="button" class="btn btn-secondary btn-sm" id="btn-create-branch" title="Aktuellen Stand als Rücksprungpunkt merken">⎇ Branch</button>`;
 
-    const orientNote =
-      state.step === 'crosses'
-        ? `<span class="global-orient-note">(Kreuze zeigt H &amp; V)</span>`
-        : '';
-
     root.innerHTML = `<div class="app-shell">
       <header class="topbar">
         <div class="brand">
@@ -215,11 +210,14 @@ export function mountApp(root: HTMLElement): void {
           <span>Horizontal</span>
           <span class="orient-tab-meta">${state.doc.setup.rows} Z · ${countH} W</span>
         </button>
+        <button type="button" role="tab" aria-selected="${state.activeOrientation === 'both'}" class="global-orient-btn is-both ${state.activeOrientation === 'both' ? 'is-active' : ''}" data-global-orient="both">
+          <span>H + V</span>
+          <span class="orient-tab-meta">${state.doc.setup.rows}×${state.doc.setup.cols} · ${countH + countV} W</span>
+        </button>
         <button type="button" role="tab" aria-selected="${state.activeOrientation === 'V'}" class="global-orient-btn is-v ${state.activeOrientation === 'V' ? 'is-active' : ''}" data-global-orient="V">
           <span>Vertikal</span>
           <span class="orient-tab-meta">${state.doc.setup.cols} S · ${countV} W</span>
         </button>
-        ${orientNote}
       </div>
 
       <nav class="phase-stepper" aria-label="Arbeitsschritte">
@@ -236,7 +234,7 @@ export function mountApp(root: HTMLElement): void {
 
     root.querySelectorAll<HTMLButtonElement>('[data-global-orient]').forEach((btn) => {
       btn.addEventListener('click', () =>
-        update(setActiveOrientation(state, btn.dataset['globalOrient'] as Orientation), false),
+        update(setActiveOrientation(state, btn.dataset['globalOrient'] as OrientationFacet), false),
       );
     });
 

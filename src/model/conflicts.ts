@@ -14,6 +14,7 @@ import {
   type ConflictSeverity,
   type GridEvaluation,
   type Orientation,
+  type OrientationFacet,
   type PlacedWord,
   type PlacementCandidate,
   type PuzzleDocument,
@@ -58,6 +59,43 @@ export function getLineBubbleSlots(
     return storedOrder;
   }
   return bubble.slots;
+}
+
+export function getActiveSlotCells(
+  doc: PuzzleDocument,
+  selectedCell: readonly [number, number] | null,
+  facet: OrientationFacet = 'both',
+): ReadonlySet<CellKey> {
+  const result = new Set<CellKey>();
+  if (!selectedCell) return result;
+  const [sr, sc] = selectedCell;
+  const { rows, cols } = doc.setup;
+
+  if (facet !== 'V') {
+    const hSlots = getLineBubbleSlots(doc, 'H', sr);
+    if (hSlots) {
+      const slot = getSlotsRanges(hSlots).find((s) => sc >= s.start && sc <= s.end) ?? null;
+      if (slot) {
+        for (let c = slot.start; c <= slot.end && c < cols; c += 1) {
+          result.add(cellKey(sr, c));
+        }
+      }
+    }
+  }
+
+  if (facet !== 'H') {
+    const vSlots = getLineBubbleSlots(doc, 'V', sc);
+    if (vSlots) {
+      const slot = getSlotsRanges(vSlots).find((s) => sr >= s.start && sr <= s.end) ?? null;
+      if (slot) {
+        for (let r = slot.start; r <= slot.end && r < rows; r += 1) {
+          result.add(cellKey(r, sc));
+        }
+      }
+    }
+  }
+
+  return result;
 }
 
 function findWordExclusionInternal(

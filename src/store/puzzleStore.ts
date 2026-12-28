@@ -27,6 +27,7 @@ import {
   type LineBubbleExclusion,
   type LineBubbleOrders,
   type Orientation,
+  type OrientationFacet,
   type PendingAlignDialog,
   type PlacedWord,
   type PuzzleDocument,
@@ -71,7 +72,7 @@ export type StoreState = {
   readonly cellCharPosV: number | null;
   readonly activeScenarioIdH: string | null;
   readonly activeScenarioIdV: string | null;
-  readonly activeOrientation: Orientation;
+  readonly activeOrientation: OrientationFacet;
   readonly notice: string | null;
 };
 
@@ -395,10 +396,18 @@ export function setCellCharPos(
 
 export function setActiveOrientation(
   state: StoreState,
-  orientation: Orientation,
+  orientation: OrientationFacet,
 ): StoreState {
   if (state.activeOrientation === orientation) return state;
-  return { ...state, activeOrientation: orientation, matrixPermTarget: null };
+  const keepPermTarget =
+    orientation === 'both' ||
+    !state.matrixPermTarget ||
+    state.matrixPermTarget.orientation === orientation;
+  return {
+    ...state,
+    activeOrientation: orientation,
+    ...(keepPermTarget ? {} : { matrixPermTarget: null }),
+  };
 }
 
 export function openAlignDialog(

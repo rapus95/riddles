@@ -432,9 +432,16 @@ describe('puzzleStore lifecycle', () => {
     expect(s.cellCharPosH).toBe(2);
     expect(s.cellCharPosV).toBe(3);
 
+    s = setMatrixPermTarget(s, { orientation: 'V', lineIndex: 2, bubbleId: 'bv' });
+    s = setActiveOrientation(s, 'both');
+    expect(s.activeOrientation).toBe('both');
+    expect(s.selectedCell).toEqual([4, 6]);
+    expect(s.matrixPermTarget).toEqual({ orientation: 'V', lineIndex: 2, bubbleId: 'bv' });
+
     s = setActiveOrientation(s, 'H');
     expect(s.activeOrientation).toBe('H');
     expect(s.selectedCell).toEqual([4, 6]);
+    expect(s.matrixPermTarget).toBeNull();
   });
 
   it('losslessly migrates legacy v1 documents with rotated duplicate bubbles to v2', () => {

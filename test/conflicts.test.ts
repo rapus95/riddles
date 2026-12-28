@@ -5,6 +5,7 @@ import {
   evaluateBubbleOnLine,
   evaluateGridState,
   evaluatePlacementCandidate,
+  getActiveSlotCells,
   getCellSlotOptions,
 } from '../src/model/conflicts.ts';
 import { summarizeLineWorldlines } from '../src/model/exclusions.ts';
@@ -388,5 +389,37 @@ describe('multiset evaluation, per-line orders, and worldline exclusions', () =>
     const s3 = summarizeLineWorldlines(doc3, 'H', 2);
     expect(s3.openCount).toBe(1);
     expect(s3.nakedSingleBubbleId).toBe('b77');
+  });
+
+  it('couples getActiveSlotCells strictly to the active OrientationFacet', () => {
+    const base = createDocumentFromSetup(createPreset168());
+    const bH: CombinatoricsBubble = { id: 'bh', orientation: 'H', slots: [5, 5, 4] };
+    const bV: CombinatoricsBubble = { id: 'bv', orientation: 'V', slots: [4, 4, 4] };
+    const doc: PuzzleDocument = {
+      ...base,
+      bubbles: [bH, bV],
+      lineBubbles: { H: { 4: 'bh' }, V: { 1: 'bv' } },
+      lineBubbleOrders: { H: { 4: [5, 5, 4] }, V: { 1: [4, 4, 4] } },
+    };
+
+    const hOnly = getActiveSlotCells(doc, [4, 1], 'H');
+    expect(hOnly.size).toBe(5);
+    expect(hOnly.has('4,0')).toBe(true);
+    expect(hOnly.has('4,4')).toBe(true);
+    expect(hOnly.has('5,1')).toBe(false);
+
+    const vOnly = getActiveSlotCells(doc, [4, 1], 'V');
+    expect(vOnly.size).toBe(4);
+    expect(vOnly.has('4,1')).toBe(true);
+    expect(vOnly.has('7,1')).toBe(true);
+    expect(vOnly.has('4,0')).toBe(false);
+    expect(vOnly.has('4,2')).toBe(false);
+
+    const both = getActiveSlotCells(doc, [4, 1], 'both');
+    expect(both.size).toBe(8);
+    expect(both.has('4,0')).toBe(true);
+    expect(both.has('7,1')).toBe(true);
+
+    expect(getActiveSlotCells(doc, null, 'both').size).toBe(0);
   });
 });

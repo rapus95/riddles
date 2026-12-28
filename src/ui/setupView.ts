@@ -137,7 +137,7 @@ export function renderSetupView(
       </section>
 
       ${
-        activeOrientation === 'H'
+        activeOrientation !== 'V'
           ? `<section class="card">
                <div class="card-head">
                  <h3 class="is-h-title">Horizontal (H)</h3>
@@ -148,7 +148,11 @@ export function renderSetupView(
                  <button type="button" class="btn btn-secondary btn-sm" id="setup-apply-h">H übernehmen</button>
                </div>
              </section>`
-          : `<section class="card">
+          : ''
+      }
+      ${
+        activeOrientation !== 'H'
+          ? `<section class="card">
                <div class="card-head">
                  <h3 class="is-v-title">Vertikal (V)</h3>
                  <span class="badge">${checksums.countV} Wörter</span>
@@ -158,6 +162,7 @@ export function renderSetupView(
                  <button type="button" class="btn btn-secondary btn-sm" id="setup-apply-v">V übernehmen</button>
                </div>
              </section>`
+          : ''
       }
 
       <button type="button" class="btn btn-accent btn-lg" id="setup-next-btn">

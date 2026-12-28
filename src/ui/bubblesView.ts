@@ -178,7 +178,7 @@ function renderMatrixSection(state: StoreState, orient: Orientation): string {
          <p class="muted small">Lege eine Option an, um Bubble-Anzahlen gegeneinander und gegen alle Wortlängen abzugleichen.</p>
          <button type="button" class="btn btn-accent btn-sm" data-create-scenario="${orient}">+ Option A anlegen</button>
        </div>`
-    : `<div class="matrix-scroll" data-scroll-key="bubbles-matrix">
+    : `<div class="matrix-scroll" data-scroll-key="bubbles-matrix-${orient}">
          <table class="matrix-table">
            <thead>
              <tr>
@@ -318,7 +318,8 @@ export function renderBubblesView(
   cb: BubblesViewCallbacks,
 ): void {
   const { doc, filter, activeBubbleId, activeOrientation } = state;
-  const orient = activeOrientation;
+  const orientations: readonly Orientation[] =
+    activeOrientation === 'both' ? ['H', 'V'] : [activeOrientation];
   const linkedIds = new Set<string>();
   for (const l of doc.links) {
     linkedIds.add(l.hWordId);
@@ -334,56 +335,68 @@ export function renderBubblesView(
     }
     return Array.from(counts.entries()).sort((a, b) => a[0] - b[0]);
   };
-  const activeLengths = buildLengthCounts(orient);
-  const targetLineLen = orient === 'H' ? doc.setup.cols : doc.setup.rows;
-  const orientBubbles = sortBubblesCanonical(
-    doc.bubbles.filter((b) => b.orientation === orient),
+  const visibleBubbles = sortBubblesCanonical(
+    doc.bubbles.filter((b) => orientations.includes(b.orientation)),
   );
 
+  const catalogRowsHtml = orientations
+    .map((orient) => {
+      const lengths = buildLengthCounts(orient);
+      const targetLineLen = orient === 'H' ? doc.setup.cols : doc.setup.rows;
+      return `<div class="catalog-row">
+        <span class="orient-badge ${orient === 'H' ? 'is-h' : 'is-v'}">${orient}</span>
+        ${lengths
+          .map(
+            ([len, cnt]) =>
+              `<div class="len-drag-chip ${orient === 'H' ? 'is-h' : 'is-v'}" data-len-drag="${orient}:${len}" data-primary-drop="${orient}:${len}" data-bubble-orient="${orient}" title="Auf andere ${orient}-Primary, ${orient}-Bubble oder + Neue ${orient}-Bubble ziehen">${len}er · ${cnt}</div>`,
+          )
+          .join('')}
+        <button type="button" class="new-bubble-drop ${orient === 'H' ? 'is-h' : 'is-v'}" data-new-bubble-drop="${orient}" data-bubble-orient="${orient}" id="new-bubble-${orient.toLowerCase()}">+ Neue ${orient}-Bubble (Σ=${targetLineLen})</button>
+      </div>`;
+    })
+    .join('');
+
+  const headingLabel =
+    activeOrientation === 'both'
+      ? '2. Bubbles (H + V)'
+      : activeOrientation === 'H'
+        ? '2. Horizontale Bubbles'
+        : '2. Vertikale Bubbles';
+
   const bubblesHtml =
-    orientBubbles.length === 0
-      ? `<p class="muted small">Noch keine ${orient === 'H' ? 'horizontalen' : 'vertikalen'} Bubbles. Ziehe zwei Längengruppen aufeinander oder auf <strong>+ Neue ${orient}-Bubble</strong>.</p>`
-      : orientBubbles
-          .map((b) =>
-            renderBubbleCard(
+    visibleBubbles.length === 0
+      ? `<p class="muted small">Noch keine Bubbles für diese Auswahl. Ziehe zwei Längengruppen aufeinander oder auf <strong>+ Neue Bubble</strong>.</p>`
+      : visibleBubbles
+          .map((b) => {
+            const targetLineLen = b.orientation === 'H' ? doc.setup.cols : doc.setup.rows;
+            return renderBubbleCard(
               b,
               b.id === activeBubbleId,
               targetLineLen,
               state,
               linkedIds,
               placedIds,
-            ),
-          )
+            );
+          })
           .join('');
 
   container.innerHTML = `<div class="bubbles-shell">
     <section class="card">
       <div class="card-head">
-        <h2>2. ${orient === 'H' ? 'Horizontale' : 'Vertikale'} Bubbles</h2>
+        <h2>${headingLabel}</h2>
         <div class="status-pills">
           <input type="text" id="bubbles-pattern-input" class="pattern-input-sm" placeholder="Wörter filtern (z. B. ?A?)" value="${esc(filter.pattern)}" />
           <button type="button" class="btn btn-accent btn-sm" id="bubbles-next-btn">3. Wortkreuze →</button>
         </div>
       </div>
 
-      <div class="length-catalog">
-        <div class="catalog-row">
-          <span class="orient-badge ${orient === 'H' ? 'is-h' : 'is-v'}">${orient}</span>
-          ${activeLengths
-            .map(
-              ([len, cnt]) =>
-                `<div class="len-drag-chip ${orient === 'H' ? 'is-h' : 'is-v'}" data-len-drag="${orient}:${len}" data-primary-drop="${orient}:${len}" data-bubble-orient="${orient}" title="Auf andere ${orient}-Primary, ${orient}-Bubble oder + Neue ${orient}-Bubble ziehen">${len}er · ${cnt}</div>`,
-            )
-            .join('')}
-          <button type="button" class="new-bubble-drop ${orient === 'H' ? 'is-h' : 'is-v'}" data-new-bubble-drop="${orient}" data-bubble-orient="${orient}" id="new-bubble-${orient.toLowerCase()}">+ Neue ${orient}-Bubble (Σ=${targetLineLen})</button>
-        </div>
-      </div>
+      <div class="length-catalog">${catalogRowsHtml}</div>
 
       <div class="bubbles-list">${bubblesHtml}</div>
       <p class="muted small multiset-hint">Bubbles sind ungeordnete Multimengen (z. B. <code>5+5+4</code> = <code>4+5+5</code>). Die Reihenfolge wählst du pro Zeile/Spalte in <strong>4. Placement</strong>.</p>
     </section>
 
-    ${renderMatrixSection(state, orient)}
+    ${orientations.map((o) => renderMatrixSection(state, o)).join('')}
   </div>`;
 
   const patternInput = container.querySelector<HTMLInputElement>('#bubbles-pattern-input');
@@ -398,7 +411,11 @@ export function renderBubblesView(
   });
 
   container.querySelector('#bubbles-next-btn')?.addEventListener('click', cb.onGoCrosses);
-  container.querySelector(`#new-bubble-${orient.toLowerCase()}`)?.addEventListener('click', () => cb.onCreateBubble(orient, []));
+  for (const orient of orientations) {
+    container
+      .querySelector(`#new-bubble-${orient.toLowerCase()}`)
+      ?.addEventListener('click', () => cb.onCreateBubble(orient, []));
+  }
 
   // Bubble-Matrix Events
   container.querySelectorAll<HTMLButtonElement>('[data-create-scenario]').forEach((btn) => {

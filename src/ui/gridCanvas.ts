@@ -2,6 +2,7 @@ import { uniquePermutations } from '../model/combinatorics.ts';
 import {
   evaluateBubbleOnLine,
   evaluateGridState,
+  getActiveSlotCells,
   getLineBubbleSlots,
   getSlotsRanges,
 } from '../model/conflicts.ts';
@@ -12,6 +13,7 @@ import {
   type CellKey,
   type ClaimCertainty,
   type Orientation,
+  type OrientationFacet,
   type PlacementCandidate,
   type PuzzleDocument,
   type SetupToolMode,
@@ -21,6 +23,7 @@ import { esc } from './esc.ts';
 export type GridRenderOptions = {
   readonly mode: 'setup' | 'placement';
   readonly setupToolMode?: SetupToolMode;
+  readonly orientationFacet?: OrientationFacet;
   readonly selectedCell: readonly [number, number] | null;
   readonly ghostCandidate?: PlacementCandidate | null;
   readonly highlightLine?: { readonly orientation: Orientation; readonly index: number; readonly conflict: boolean } | null;
@@ -200,28 +203,10 @@ export function renderGridCanvas(
     }
   }
 
-  const activeSlotCells = new Set<CellKey>();
-  if (options.mode === 'placement' && options.selectedCell) {
-    const [sr, sc] = options.selectedCell;
-    const hSlots = getLineBubbleSlots(doc, 'H', sr);
-    if (hSlots) {
-      const slot = getSlotsRanges(hSlots).find((s) => sc >= s.start && sc <= s.end) ?? null;
-      if (slot) {
-        for (let c = slot.start; c <= slot.end && c < cols; c += 1) {
-          activeSlotCells.add(cellKey(sr, c));
-        }
-      }
-    }
-    const vSlots = getLineBubbleSlots(doc, 'V', sc);
-    if (vSlots) {
-      const slot = getSlotsRanges(vSlots).find((s) => sr >= s.start && sr <= s.end) ?? null;
-      if (slot) {
-        for (let r = slot.start; r <= slot.end && r < rows; r += 1) {
-          activeSlotCells.add(cellKey(r, sc));
-        }
-      }
-    }
-  }
+  const activeSlotCells: ReadonlySet<CellKey> =
+    options.mode === 'placement'
+      ? getActiveSlotCells(doc, options.selectedCell, options.orientationFacet ?? 'both')
+      : new Set<CellKey>();
 
   const renderWorldlineBadge = (orient: Orientation, idx: number, totalCount: number): string => {
     if (options.mode !== 'placement' || totalCount === 0) return '';
