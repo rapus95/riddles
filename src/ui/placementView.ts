@@ -1,5 +1,5 @@
 import { buildAnchorClusters, makeWordLinkId } from '../model/clusters.ts';
-import { uniquePermutations } from '../model/combinatorics.ts';
+import { sortBubblesCanonical } from '../model/combinatorics.ts';
 import {
   evaluateBubbleMultisetOnLine,
   evaluateGridState,
@@ -7,8 +7,8 @@ import {
   getCellSlotOptions,
 } from '../model/conflicts.ts';
 import { summarizeLineWorldlines } from '../model/exclusions.ts';
-import { filterWords } from '../model/parser.ts';
 import type {
+  BubblePermutationStatus,
   ClaimCertainty,
   Orientation,
   PlacementCandidate,
@@ -16,6 +16,7 @@ import type {
   WordFilter,
 } from '../model/types.ts';
 import type {
+  MatrixPermTarget,
   PlacementDrawerTab,
   PlacementMatrixMode,
   StoreState,
@@ -23,18 +24,33 @@ import type {
 import { bindPointerDrag } from './drag.ts';
 import { esc } from './esc.ts';
 import { renderGridCanvas } from './gridCanvas.ts';
-import { renderWordGlyph } from './wordTile.ts';
 
 export type PlacementViewCallbacks = {
   readonly onSelectCell: (row: number, col: number) => void;
   readonly onSetPlacementTab: (tab: PlacementDrawerTab) => void;
   readonly onSetCharPos: (orientation: Orientation, charPos: number | null) => void;
-  readonly onAssignLineBubble: (orientation: Orientation, lineIndex: number, bubbleId: string) => void;
+  readonly onAssignLineBubble: (
+    orientation: Orientation,
+    lineIndex: number,
+    bubbleId: string,
+    explicitOrder?: readonly number[],
+  ) => void;
   readonly onClearLineBubble: (orientation: Orientation, lineIndex: number) => void;
   readonly onCycleLineBubbleOrder: (orientation: Orientation, lineIndex: number) => void;
-  readonly onToggleLineBubbleExclusion: (orientation: Orientation, lineIndex: number, bubbleId: string) => void;
+  readonly onToggleLineBubbleExclusion: (
+    orientation: Orientation,
+    lineIndex: number,
+    bubbleId: string,
+  ) => void;
+  readonly onToggleLineBubbleOrderExclusion: (
+    orientation: Orientation,
+    lineIndex: number,
+    bubbleId: string,
+    order: readonly number[],
+  ) => void;
+  readonly onToggleExpandedPermBubble: (bubbleId: string) => void;
+  readonly onSetMatrixPermTarget: (target: MatrixPermTarget | null) => void;
   readonly onToggleWordExclusion: (wordId: string, row: number, col: number) => void;
-  readonly onSetMatrixOrientation: (orientation: Orientation) => void;
   readonly onSetMatrixMode: (mode: PlacementMatrixMode) => void;
   readonly onPlaceWord: (wordId: string, row: number, col: number) => void;
   readonly onRemovePlacement: (wordId: string, includeCluster: boolean) => void;
@@ -63,6 +79,70 @@ function certaintyLabel(c: ClaimCertainty): string {
   return 'Vermutung';
 }
 
+function sameOrderArray(
+  a: readonly number[] | null | undefined,
+  b: readonly number[],
+): boolean {
+  if (!a || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function renderPermutationStrip(
+  orientation: Orientation,
+  lineIndex: number,
+  bubbleId: string,
+  permutations: readonly BubblePermutationStatus[],
+  assignedOrder: readonly number[] | null,
+  openOrderCount: number,
+  claimMode: ClaimCertainty,
+): string {
+  return `<div class="perm-strip">
+    ${permutations
+      .map((perm) => {
+        const orderStr = perm.order.join(',');
+        const orderLabel = perm.order.join('+');
+        const isOrderActive = sameOrderArray(assignedOrder, perm.order);
+        const isImpossible = perm.severity === 'hard';
+        const isExcluded = perm.exclusion !== null;
+        const isSoleOpen = openOrderCount === 1 && perm.isOpen && !isOrderActive;
+        const exclCert = perm.exclusion?.certainty;
+        const cls = [
+          'perm-chip',
+          isOrderActive ? 'is-active' : '',
+          isImpossible ? 'is-impossible' : '',
+          isExcluded ? `is-excluded is-excl-${exclCert}` : '',
+          !isExcluded && perm.severity === 'soft' ? 'is-soft' : '',
+          isSoleOpen ? 'is-naked-single' : '',
+        ]
+          .filter(Boolean)
+          .join(' ');
+        const title = isImpossible
+          ? `${orderLabel}: strukturell unmöglich`
+          : isExcluded
+            ? `${orderLabel}: ausgeschlossen (${certaintyLabel(exclCert ?? 'assumption')})`
+            : isOrderActive
+              ? `${orderLabel}: aktiv in ${orientation === 'H' ? 'Z' : 'S'}${lineIndex + 1}`
+              : `${orderLabel}: für ${orientation === 'H' ? 'Z' : 'S'}${lineIndex + 1} setzen`;
+
+        return `<div class="${cls}" data-ctx-perm-orient="${orientation}" data-ctx-perm-idx="${lineIndex}" data-ctx-perm-bid="${esc(bubbleId)}" data-ctx-perm-order="${orderStr}">
+          <button type="button" class="perm-main-btn" ${isImpossible ? 'disabled' : ''} data-assign-perm-orient="${orientation}" data-assign-perm-idx="${lineIndex}" data-assign-perm-bid="${esc(bubbleId)}" data-assign-perm-order="${orderStr}" data-assign-perm-active="${isOrderActive ? '1' : '0'}" title="${esc(title)}">
+            <span class="perm-label">${esc(orderLabel)}</span>
+            ${isImpossible ? '<span class="muted"> —</span>' : isSoleOpen ? '<span class="naked-badge">1!</span>' : ''}
+          </button>
+          ${
+            !isImpossible
+              ? `<button type="button" class="perm-excl-btn" data-excl-perm-orient="${orientation}" data-excl-perm-idx="${lineIndex}" data-excl-perm-bid="${esc(bubbleId)}" data-excl-perm-order="${orderStr}" title="${isExcluded ? 'Permutation wiederherstellen' : `Permutation ausschließen (${certaintyLabel(claimMode)})`}" aria-label="${isExcluded ? 'Wiederherstellen' : 'Ausschließen'}">${isExcluded ? '↺' : '×'}</button>`
+              : ''
+          }
+        </div>`;
+      })
+      .join('')}
+  </div>`;
+}
+
 function renderBubblePickerForLine(
   orientation: Orientation,
   lineIndex: number,
@@ -76,56 +156,105 @@ function renderBubblePickerForLine(
     };
   }
 
-  const excludedCount = summary.candidates.filter((c) => c.exclusion !== null).length;
+  const excludedCount = summary.candidates.filter((c) => c.isEffectivelyExcluded).length;
   const rank = (c: (typeof summary.candidates)[number]): number => {
     if (c.isAssigned) return 0;
     if (c.isOpen) return c.eval.severity === 'soft' ? 2 : 1;
-    if (c.exclusion && c.eval.severity !== 'hard') {
-      return c.exclusion.certainty === 'fact' ? 4 : 3;
+    if (c.isEffectivelyExcluded && c.viableOrderCount > 0) {
+      return c.effectiveExclusionCertainty === 'fact' ? 4 : 3;
     }
     return 5;
   };
+  // Innerhalb jedes Rangs bleibt die kanonisch absteigende Sortierung aus summarizeLineWorldlines erhalten
   const sorted = [...summary.candidates].sort((a, b) => rank(a) - rank(b));
 
-  const html = sorted
+  const mainRow = sorted
     .map((cand) => {
       const b = cand.bubble;
-      const isExcluded = cand.exclusion !== null;
+      const isExcluded = cand.isEffectivelyExcluded;
       const isNaked = summary.nakedSingleBubbleId === b.id;
       const displaySlots =
         cand.isAssigned && summary.assignedOrder ? summary.assignedOrder : b.slots;
-      const canCycle = cand.isAssigned && uniquePermutations(b.slots).length > 1;
+      const hasMultiplePerms = cand.permutations.length > 1;
+      const isExpanded = state.expandedPermBubbleId === b.id;
       const sevCls =
         cand.eval.severity === 'hard'
           ? 'is-hard-conflict'
           : cand.eval.severity === 'soft'
             ? 'is-soft-conflict'
             : 'is-ok';
-      const exclCls = isExcluded ? `is-excluded is-excl-${cand.exclusion!.certainty}` : '';
+      const exclCls = isExcluded
+        ? `is-excluded is-excl-${cand.effectiveExclusionCertainty ?? 'assumption'}`
+        : '';
+      const isPartial =
+        !isExcluded && cand.viableOrderCount > 1 && cand.openOrderCount < cand.viableOrderCount;
+
       const titleParts: string[] = [];
       if (cand.isAssigned) {
-        titleParts.push(`Aktiv in ${orientation === 'H' ? 'Z' : 'S'}${lineIndex + 1} (${displaySlots.join('+')})`);
+        titleParts.push(
+          `Aktiv in ${orientation === 'H' ? 'Z' : 'S'}${lineIndex + 1} (${displaySlots.join('+')})`,
+        );
       } else if (isExcluded) {
-        titleParts.push(`Ausgeschlossen (${certaintyLabel(cand.exclusion!.certainty)})`);
+        titleParts.push(
+          `Ausgeschlossen (${certaintyLabel(cand.effectiveExclusionCertainty ?? 'assumption')})`,
+        );
       } else if (cand.eval.bestConflicts.length > 0) {
         titleParts.push(cand.eval.bestConflicts.map((c) => c.message).join(' · '));
       } else {
-        titleParts.push(`Konfliktfrei (${cand.eval.validOrders.length} mögl. Anordnung${cand.eval.validOrders.length === 1 ? '' : 'en'})`);
+        titleParts.push(
+          `${cand.openOrderCount}/${cand.viableOrderCount} Anordnungen offen`,
+        );
       }
       if (isNaked) titleParts.push('Naked Single: letzte offene Bubble!');
 
-      return `<div class="split-bubble-chip ${orientation === 'H' ? 'is-h' : 'is-v'} ${sevCls} ${exclCls} ${cand.isAssigned ? 'is-active' : ''} ${isNaked ? 'is-naked-single' : ''}" data-ctx-excl-line-orient="${orientation}" data-ctx-excl-line-idx="${lineIndex}" data-ctx-excl-line-bid="${esc(b.id)}">
+      return `<div class="split-bubble-chip ${orientation === 'H' ? 'is-h' : 'is-v'} ${sevCls} ${exclCls} ${cand.isAssigned ? 'is-active' : ''} ${isNaked ? 'is-naked-single' : ''} ${isPartial ? 'is-partial' : ''}" data-ctx-excl-line-orient="${orientation}" data-ctx-excl-line-idx="${lineIndex}" data-ctx-excl-line-bid="${esc(b.id)}">
         <button type="button" class="split-main-btn" data-assign-line-orient="${orientation}" data-assign-line-idx="${lineIndex}" data-assign-line-bid="${esc(b.id)}" data-assign-line-active="${cand.isAssigned ? '1' : '0'}" title="${esc(titleParts.join(' · '))}">
           <span class="split-label">${esc(displaySlots.join('+'))}</span>
           ${isNaked ? '<span class="naked-badge">1!</span>' : ''}
           ${!isExcluded && cand.eval.severity !== 'none' ? '<span class="conflict-mark">!</span>' : ''}
         </button>
-        ${canCycle ? `<button type="button" class="split-rot-btn" data-cycle-line-orient="${orientation}" data-cycle-line-idx="${lineIndex}" title="Reihenfolge nur für ${orientation === 'H' ? 'Z' : 'S'}${lineIndex + 1} rotieren">↻</button>` : ''}
-        <button type="button" class="split-excl-btn" data-excl-line-orient="${orientation}" data-excl-line-idx="${lineIndex}" data-excl-line-bid="${esc(b.id)}" title="${isExcluded ? 'Ausschluss aufheben' : `Für ${orientation === 'H' ? 'Z' : 'S'}${lineIndex + 1} ausschließen (${certaintyLabel(state.claimMode)})`}" aria-label="${isExcluded ? 'Wiederherstellen' : 'Ausschließen'}">${isExcluded ? '↺' : '×'}</button>
+        ${
+          hasMultiplePerms
+            ? `<button type="button" class="split-perm-toggle ${isExpanded ? 'is-open' : ''}" data-toggle-perm-bubble="${esc(b.id)}" title="Permutationen ein-/ausklappen">${cand.openOrderCount}/${cand.viableOrderCount} ▾</button>`
+            : ''
+        }
+        ${
+          cand.isAssigned && hasMultiplePerms
+            ? `<button type="button" class="split-rot-btn" data-cycle-line-orient="${orientation}" data-cycle-line-idx="${lineIndex}" title="Reihenfolge nur für ${orientation === 'H' ? 'Z' : 'S'}${lineIndex + 1} rotieren">↻</button>`
+            : ''
+        }
+        <button type="button" class="split-excl-btn" data-excl-line-orient="${orientation}" data-excl-line-idx="${lineIndex}" data-excl-line-bid="${esc(b.id)}" title="${isExcluded ? 'Alle Ausschlüsse aufheben' : `Ganze Bubble für ${orientation === 'H' ? 'Z' : 'S'}${lineIndex + 1} ausschließen (${certaintyLabel(state.claimMode)})`}" aria-label="${isExcluded ? 'Wiederherstellen' : 'Ausschließen'}">${isExcluded ? '↺' : '×'}</button>
       </div>`;
     })
     .join('');
 
+  const permStrips = sorted
+    .filter(
+      (cand) =>
+        cand.permutations.length > 1 &&
+        (state.expandedPermBubbleId === cand.bubble.id ||
+          (cand.permutations.length <= 6 &&
+            (cand.isAssigned ||
+              (cand.openOrderCount > 0 && cand.openOrderCount < cand.viableOrderCount)))),
+    )
+    .map((cand) => {
+      const assignedForThis = cand.isAssigned ? summary.assignedOrder : null;
+      return `<div class="perm-block">
+        <span class="perm-block-head mono-num">${esc(cand.bubble.slots.join('+'))} Permutationen (${cand.openOrderCount}/${cand.viableOrderCount} offen):</span>
+        ${renderPermutationStrip(
+          orientation,
+          lineIndex,
+          cand.bubble.id,
+          cand.permutations,
+          assignedForThis,
+          cand.openOrderCount,
+          state.claimMode,
+        )}
+      </div>`;
+    })
+    .join('');
+
+  const html = `<div class="inline-bubble-row">${mainRow}</div>${permStrips}`;
   const meta =
     excludedCount > 0 || summary.openCount === 1
       ? `<span class="worldline-meta ${summary.openCount === 1 ? 'is-naked' : summary.openCount === 0 ? 'is-dead' : ''}">${summary.openCount} offen${excludedCount > 0 ? ` · ${excludedCount} ✕` : ''}</span>`
@@ -173,7 +302,9 @@ function renderCandidateList(
       c.severity !== 'hard' &&
       !(placedWordIds.has(c.word.id) && !c.isAlreadyPlacedHere),
   );
-  const excludedCount = candidates.filter((c) => c.exclusion !== null && c.exclusion !== undefined).length;
+  const excludedCount = candidates.filter(
+    (c) => c.exclusion !== null && c.exclusion !== undefined,
+  ).length;
   const nakedSingleKey =
     !alreadyPlacedHere && openCandidates.length === 1
       ? `${openCandidates[0]!.word.id}@${openCandidates[0]!.startRow},${openCandidates[0]!.startCol}`
@@ -252,20 +383,22 @@ function renderCandidateList(
 }
 
 function renderLogicMatrix(state: StoreState): string {
-  const { doc, placementMatrixOrientation: orient, placementMatrixMode: mode } = state;
+  const {
+    doc,
+    activeOrientation: orient,
+    placementMatrixMode: mode,
+    matrixPermTarget,
+  } = state;
   const lineCount = orient === 'H' ? doc.setup.rows : doc.setup.cols;
-  const orientBubbles = doc.bubbles.filter((b) => b.orientation === orient);
-  const hCount = doc.bubbles.filter((b) => b.orientation === 'H').length;
-  const vCount = doc.bubbles.filter((b) => b.orientation === 'V').length;
+  const orientBubbles = sortBubblesCanonical(
+    doc.bubbles.filter((b) => b.orientation === orient),
+  );
 
   const toolbarHtml = `<div class="logic-matrix-toolbar">
     <div class="tool-pills">
-      <button type="button" class="pill-btn pill-sm ${orient === 'H' ? 'is-active' : ''}" data-matrix-orient="H">Horizontal (${hCount})</button>
-      <button type="button" class="pill-btn pill-sm ${orient === 'V' ? 'is-active' : ''}" data-matrix-orient="V">Vertikal (${vCount})</button>
-    </div>
-    <div class="tool-pills">
       <button type="button" class="pill-btn pill-sm ${mode === 'exclude' ? 'is-active is-mode-excl' : ''}" data-matrix-mode="exclude">✕ Ausschließen</button>
       <button type="button" class="pill-btn pill-sm ${mode === 'assign' ? 'is-active is-mode-assign' : ''}" data-matrix-mode="assign">✓ Zuweisen</button>
+      <button type="button" class="pill-btn pill-sm ${mode === 'perms' ? 'is-active is-mode-perms' : ''}" data-matrix-mode="perms">⊞ Perm.</button>
     </div>
   </div>`;
 
@@ -276,6 +409,37 @@ function renderLogicMatrix(state: StoreState): string {
     </div>`;
   }
 
+  let permDrawerHtml = '';
+  if (
+    matrixPermTarget &&
+    matrixPermTarget.orientation === orient
+  ) {
+    const summary = summarizeLineWorldlines(
+      doc,
+      matrixPermTarget.orientation,
+      matrixPermTarget.lineIndex,
+    );
+    const cand = summary.candidates.find((c) => c.bubble.id === matrixPermTarget.bubbleId);
+    if (cand) {
+      const assignedForThis = cand.isAssigned ? summary.assignedOrder : null;
+      permDrawerHtml = `<div class="lm-perm-drawer">
+        <div class="lm-perm-drawer-head">
+          <strong class="mono-num">${orient === 'H' ? 'Z' : 'S'}${matrixPermTarget.lineIndex + 1} × ${esc(cand.bubble.slots.join('+'))} (${cand.openOrderCount}/${cand.viableOrderCount} offen)</strong>
+          <button type="button" class="btn btn-ghost btn-xs" id="btn-close-perm-drawer">×</button>
+        </div>
+        ${renderPermutationStrip(
+          orient,
+          matrixPermTarget.lineIndex,
+          cand.bubble.id,
+          cand.permutations,
+          assignedForThis,
+          cand.openOrderCount,
+          state.claimMode,
+        )}
+      </div>`;
+    }
+  }
+
   const rowsHtml = Array.from({ length: lineCount }, (_, idx) => {
     const summary = summarizeLineWorldlines(doc, orient, idx);
     const cert = doc.lineBubbleCertainty?.[orient][idx] ?? 'assumption';
@@ -283,9 +447,19 @@ function renderLogicMatrix(state: StoreState): string {
       .map((cand) => {
         const b = cand.bubble;
         const isAssigned = cand.isAssigned;
-        const isExcluded = cand.exclusion !== null;
-        const isImpossible = cand.eval.severity === 'hard' && !isAssigned && !isExcluded;
+        const isExcluded = cand.isEffectivelyExcluded;
+        const isImpossible = cand.viableOrderCount === 0 && !isAssigned && !isExcluded;
         const isNaked = summary.nakedSingleBubbleId === b.id;
+        const isPartial =
+          !isAssigned &&
+          !isExcluded &&
+          !isImpossible &&
+          cand.viableOrderCount > 1 &&
+          cand.openOrderCount < cand.viableOrderCount;
+        const isPermTarget =
+          matrixPermTarget?.orientation === orient &&
+          matrixPermTarget.lineIndex === idx &&
+          matrixPermTarget.bubbleId === b.id;
 
         let symbol = '·';
         let cls = 'lm-cell';
@@ -297,24 +471,29 @@ function renderLogicMatrix(state: StoreState): string {
           title += ` · zugewiesen (${(summary.assignedOrder ?? b.slots).join('+')})`;
         } else if (isExcluded) {
           symbol = '✕';
-          cls += ` is-excluded is-excl-${cand.exclusion!.certainty}`;
-          title += ` · ausgeschlossen (${certaintyLabel(cand.exclusion!.certainty)})`;
+          cls += ` is-excluded is-excl-${cand.effectiveExclusionCertainty ?? 'assumption'}`;
+          title += ` · ausgeschlossen (${certaintyLabel(cand.effectiveExclusionCertainty ?? 'assumption')})`;
         } else if (isImpossible) {
           symbol = '—';
           cls += ' is-impossible';
-          title += ` · strukturell unmöglich`;
+          title += ' · strukturell unmöglich';
         } else if (isNaked) {
           symbol = '1!';
           cls += ' is-open is-naked-single';
-          title += ` · Naked Single (letzte offene Bubble)`;
+          title += ' · Naked Single (letzte offene Bubble)';
+        } else if (isPartial) {
+          symbol = `${cand.openOrderCount}/${cand.viableOrderCount}`;
+          cls += ' is-open is-partial';
+          title += ` · ${cand.openOrderCount} von ${cand.viableOrderCount} Permutationen offen`;
         } else {
           symbol = cand.eval.severity === 'soft' ? '!' : '·';
           cls += cand.eval.severity === 'soft' ? ' is-open is-soft' : ' is-open';
           title +=
             cand.eval.severity === 'soft'
               ? ' · weicher Konflikt mit Vermutung'
-              : ` · offen (${cand.eval.validOrders.length} Anordnung${cand.eval.validOrders.length === 1 ? '' : 'en'})`;
+              : ` · offen (${cand.openOrderCount} Anordnung${cand.openOrderCount === 1 ? '' : 'en'})`;
         }
+        if (isPermTarget) cls += ' is-perm-selected';
 
         return `<td>
           <button type="button" class="${cls}" ${isImpossible ? 'disabled' : ''} data-lm-orient="${orient}" data-lm-idx="${idx}" data-lm-bid="${esc(b.id)}" data-lm-assigned="${isAssigned ? '1' : '0'}" title="${esc(title)}" aria-label="${esc(title)}">${symbol}</button>
@@ -352,13 +531,23 @@ function renderLogicMatrix(state: StoreState): string {
 
   return `<div class="logic-matrix-wrap">
     ${toolbarHtml}
-    <p class="muted small lm-legend"><code>—</code> unmöglich · <code>✕</code> ausgeschlossen · <code>✓</code> zugewiesen · <code>1!</code> eindeutig · Rechtsklick schließt immer aus</p>
-    <div class="matrix-scroll">
+    ${permDrawerHtml}
+    <p class="muted small lm-legend">Kopfzeile ins Gitter ziehen · <code>—</code> unmöglich · <code>✕</code> aus · <code>2/3</code> Perm. offen · <code>1!</code> eindeutig · Rechtsklick schließt aus</p>
+    <div class="matrix-scroll" data-scroll-key="placement-matrix">
       <table class="logic-matrix-table">
         <thead>
           <tr>
             <th class="lm-sticky-col">${orient === 'H' ? 'Z' : 'S'}</th>
-            ${orientBubbles.map((b) => `<th class="mono-num">${esc(b.slots.join('+'))}</th>`).join('')}
+            ${orientBubbles
+              .map(
+                (b) => `<th>
+                  <div class="lm-drag-header ${orient === 'H' ? 'is-h' : 'is-v'}" data-drag-bubble="${esc(b.id)}" data-drag-bubble-orient="${b.orientation}" data-drag-bubble-label="${esc(b.slots.join('+'))}" title="Auf ${orient === 'H' ? 'Zeile' : 'Spalte'} ziehen">
+                    <span class="bubble-drag-grip" aria-hidden="true">⠿</span>
+                    <span class="mono-num">${esc(b.slots.join('+'))}</span>
+                  </div>
+                </th>`,
+              )
+              .join('')}
             <th>Offen</th>
           </tr>
         </thead>
@@ -373,42 +562,53 @@ export function renderPlacementView(
   state: StoreState,
   cb: PlacementViewCallbacks,
 ): void {
-  const { doc, selectedCell, placementTab, filter, cellCharPosH, cellCharPosV } = state;
+  const {
+    doc,
+    selectedCell,
+    placementTab,
+    filter,
+    cellCharPosH,
+    cellCharPosV,
+    activeOrientation,
+  } = state;
   const evalState = evaluateGridState(doc);
   const { victory } = evalState;
   const wordMap = new Map(doc.setup.words.map((w) => [w.id, w]));
   const placedMap = new Map(doc.placements.map((p) => [p.wordId, p]));
   const placedIds = new Set(placedMap.keys());
-  const linkedIds = new Set<string>();
-  for (const l of doc.links) {
-    linkedIds.add(l.hWordId);
-    linkedIds.add(l.vWordId);
-  }
   const clusters = buildAnchorClusters(doc.setup.words, doc.links);
 
-  const cellH = selectedCell
-    ? getCellSlotOptions(doc, selectedCell[0], selectedCell[1], 'H', filter.pattern, cellCharPosH)
-    : null;
-  const cellV = selectedCell
-    ? getCellSlotOptions(doc, selectedCell[0], selectedCell[1], 'V', filter.pattern, cellCharPosV)
+  const orientBubblesCount = doc.bubbles.filter(
+    (b) => b.orientation === activeOrientation,
+  ).length;
+  const activeCharPos = activeOrientation === 'H' ? cellCharPosH : cellCharPosV;
+  const activeCellOptions = selectedCell
+    ? getCellSlotOptions(
+        doc,
+        selectedCell[0],
+        selectedCell[1],
+        activeOrientation,
+        filter.pattern,
+        activeCharPos,
+      )
     : null;
 
   const candidateLookup = new Map<string, PlacementCandidate>();
-  for (const c of cellH?.candidates ?? []) {
-    candidateLookup.set(`${c.word.id}@${c.startRow},${c.startCol}`, c);
-  }
-  for (const c of cellV?.candidates ?? []) {
+  for (const c of activeCellOptions?.candidates ?? []) {
     candidateLookup.set(`${c.word.id}@${c.startRow},${c.startCol}`, c);
   }
 
-  const maxLenH = Math.max(1, ...doc.setup.words.filter((w) => w.orientation === 'H').map((w) => w.length));
-  const maxLenV = Math.max(1, ...doc.setup.words.filter((w) => w.orientation === 'V').map((w) => w.length));
+  const maxLenActive = Math.max(
+    1,
+    ...doc.setup.words
+      .filter((w) => w.orientation === activeOrientation)
+      .map((w) => w.length),
+  );
 
   const wordsInSelectedCell = selectedCell
     ? (evalState.letters[`${selectedCell[0]},${selectedCell[1]}`] ?? [])
     : [];
 
-  // Prüfe, ob sich in der selektierten Zelle ein H- und V-Wort mit gleichem Buchstaben noch ungekoppelt schneiden
   let coupleCandidate: { readonly label: string } | null = null;
   if (selectedCell) {
     const hEntry = wordsInSelectedCell.find((e) => e.orientation === 'H');
@@ -450,20 +650,58 @@ export function renderPlacementView(
          </div>`
       : '';
 
-  const bubblePickerH = selectedCell ? renderBubblePickerForLine('H', selectedCell[0], state) : null;
-  const bubblePickerV = selectedCell ? renderBubblePickerForLine('V', selectedCell[1], state) : null;
-  const candListH = selectedCell
-    ? renderCandidateList(cellH?.candidates ?? [], placedIds, 'H', wordMap, state.claimMode)
+  const activeLineIndex = selectedCell
+    ? activeOrientation === 'H'
+      ? selectedCell[0]
+      : selectedCell[1]
+    : 0;
+  const bubblePicker = selectedCell
+    ? renderBubblePickerForLine(activeOrientation, activeLineIndex, state)
     : null;
-  const candListV = selectedCell
-    ? renderCandidateList(cellV?.candidates ?? [], placedIds, 'V', wordMap, state.claimMode)
+  const candList = selectedCell
+    ? renderCandidateList(
+        activeCellOptions?.candidates ?? [],
+        placedIds,
+        activeOrientation,
+        wordMap,
+        state.claimMode,
+      )
     : null;
+
+  const clusterChipsHtml =
+    clusters.length > 0
+      ? `<div class="tray-cluster-section">
+           <span class="muted small">Anker-Cluster ins Gitter ziehen:</span>
+           <div class="tray-chip-grid">
+             ${clusters
+               .map((cl) => {
+                 const anchor = cl.members[0];
+                 const anchorWord = anchor ? wordMap.get(anchor.wordId) : undefined;
+                 if (!anchor || !anchorWord) return '';
+                 const label = cl.members
+                   .map((m) => wordMap.get(m.wordId)?.text ?? m.wordId)
+                   .join(' × ');
+                 return `<div class="tray-cluster-chip ${cl.isConsistent ? '' : 'is-conflict'}" data-grid-word-drag="${esc(anchor.wordId)}" data-grid-word-orient="${anchor.orientation}" data-grid-word-text="${esc(anchorWord.text)}">
+                   <span>⛓ ${esc(label)}</span>
+                 </div>`;
+               })
+               .join('')}
+           </div>
+         </div>`
+      : '';
+
+  const slotTitle = selectedCell
+    ? activeOrientation === 'H'
+      ? `Horizontal · Z${selectedCell[0] + 1}${cellCharPosH ? ` · Stelle ${cellCharPosH}` : activeCellOptions?.slotLength ? ` · Slot ${activeCellOptions.slotLength}er (ab S${(activeCellOptions.slotStart ?? 0) + 1})` : ' · frei'}`
+      : `Vertikal · S${selectedCell[1] + 1}${cellCharPosV ? ` · Stelle ${cellCharPosV}` : activeCellOptions?.slotLength ? ` · Slot ${activeCellOptions.slotLength}er (ab Z${(activeCellOptions.slotStart ?? 0) + 1})` : ' · frei'}`
+    : '';
 
   const cellTabHtml = !selectedCell
     ? `<div class="empty-hint">
-         <p><strong>Tippe auf eine Zelle im Gitter</strong>, um Zeichenstelle, Bubbles und Wort-Kandidaten (inkl. verankerter Kreuze) zu sehen.</p>
-         <p class="muted small">Mit <strong>×</strong> rechts am Chip (oder Rechtsklick) streichst du Weltlinien im aktuellen Claim-Modus.</p>
-       </div>`
+         <p><strong>Tippe auf eine Zelle im Gitter</strong>, um Zeichenstelle, Bubbles, Permutationen und Wort-Kandidaten zu sehen.</p>
+         <p class="muted small">Die Richtung wechselst du oben global zwischen <strong>Horizontal</strong> und <strong>Vertikal</strong>. Mit <strong>×</strong> rechts am Chip (oder Rechtsklick) streichst du Weltlinien.</p>
+       </div>
+       ${clusterChipsHtml}`
     : `<div class="cell-inspector">
          <div class="cell-inspector-head">
            <span class="mono-tag">Z${selectedCell[0] + 1} · S${selectedCell[1] + 1}</span>
@@ -501,32 +739,18 @@ export function renderPlacementView(
              : ''
          }
 
-         <section class="slot-section is-h">
+         <section class="slot-section ${activeOrientation === 'H' ? 'is-h' : 'is-v'}">
            <div class="slot-section-head">
-             <strong class="is-h-title">Horizontal · Z${selectedCell[0] + 1}${cellCharPosH ? ` · Stelle ${cellCharPosH}` : cellH?.slotLength ? ` · Slot ${cellH.slotLength}er (ab S${(cellH.slotStart ?? 0) + 1})` : ' · frei'}</strong>
+             <strong class="${activeOrientation === 'H' ? 'is-h-title' : 'is-v-title'}">${slotTitle}</strong>
              <div class="slot-head-right">
-               ${bubblePickerH?.meta ?? ''}
-               ${candListH?.meta ?? ''}
-               ${cellH?.bubble ? `<button type="button" class="btn btn-ghost btn-xs" data-clear-line-btn="H:${selectedCell[0]}">Bubble ×</button>` : ''}
+               ${bubblePicker?.meta ?? ''}
+               ${candList?.meta ?? ''}
+               ${activeCellOptions?.bubble ? `<button type="button" class="btn btn-ghost btn-xs" data-clear-line-btn="${activeOrientation}:${activeLineIndex}">Bubble ×</button>` : ''}
              </div>
            </div>
-           ${renderCharPosButtons('H', maxLenH, cellCharPosH)}
-           <div class="inline-bubble-row">${bubblePickerH?.html ?? ''}</div>
-           ${candListH?.html ?? ''}
-         </section>
-
-         <section class="slot-section is-v">
-           <div class="slot-section-head">
-             <strong class="is-v-title">Vertikal · S${selectedCell[1] + 1}${cellCharPosV ? ` · Stelle ${cellCharPosV}` : cellV?.slotLength ? ` · Slot ${cellV.slotLength}er (ab Z${(cellV.slotStart ?? 0) + 1})` : ' · frei'}</strong>
-             <div class="slot-head-right">
-               ${bubblePickerV?.meta ?? ''}
-               ${candListV?.meta ?? ''}
-               ${cellV?.bubble ? `<button type="button" class="btn btn-ghost btn-xs" data-clear-line-btn="V:${selectedCell[1]}">Bubble ×</button>` : ''}
-             </div>
-           </div>
-           ${renderCharPosButtons('V', maxLenV, cellCharPosV)}
-           <div class="inline-bubble-row">${bubblePickerV?.html ?? ''}</div>
-           ${candListV?.html ?? ''}
+           ${renderCharPosButtons(activeOrientation, maxLenActive, activeCharPos)}
+           ${bubblePicker?.html ?? ''}
+           ${candList?.html ?? ''}
          </section>
        </div>`;
 
@@ -538,99 +762,7 @@ export function renderPlacementView(
          </div>`
       : `<div class="tray-bubbles-list">
            ${renderLogicMatrix(state)}
-           <div class="drag-bubble-strip">
-             <span class="muted small">Oder Bubble direkt auf Zeile/Spalte ziehen:</span>
-             <div class="tray-bubble-chips-row">
-               ${doc.bubbles
-                 .map((b) => {
-                   const target = b.orientation === 'H' ? doc.setup.cols : doc.setup.rows;
-                   const sum = b.slots.reduce((a, x) => a + x, 0);
-                   return `<div class="tray-bubble-chip ${b.orientation === 'H' ? 'is-h' : 'is-v'}" data-drag-bubble="${esc(b.id)}" data-drag-bubble-orient="${b.orientation}" data-drag-bubble-label="${esc(b.slots.join('+'))}">
-                     <span class="orient-badge ${b.orientation === 'H' ? 'is-h' : 'is-v'}">${b.orientation}</span>
-                     <strong class="mono-num">${esc(b.slots.join('+'))}</strong>
-                     <span class="muted small">${sum}/${target}</span>
-                   </div>`;
-                 })
-                 .join('')}
-             </div>
-           </div>
          </div>`;
-
-  const trayWords = filterWords(
-    doc.setup.words,
-    { ...filter, status: filter.status === 'placed' ? 'placed' : 'all' },
-    { linkedWordIds: linkedIds, placedWordIds: placedIds },
-  ).slice().sort((a, b) => {
-    const ap = placedIds.has(a.id) ? 1 : 0;
-    const bp = placedIds.has(b.id) ? 1 : 0;
-    if (ap !== bp) return ap - bp;
-    return a.length - b.length || a.text.localeCompare(b.text);
-  });
-  const trayH = trayWords.filter((w) => w.orientation === 'H');
-  const trayV = trayWords.filter((w) => w.orientation === 'V');
-
-  const renderTrayWord = (w: WordEntry): string => {
-    const isPlaced = placedIds.has(w.id);
-    const isLinked = linkedIds.has(w.id);
-    return `<div class="mini-word-chip ${w.orientation === 'V' ? 'is-v' : 'is-h'} ${isPlaced ? 'is-placed' : ''} ${isLinked ? 'is-linked' : ''}" data-grid-word-drag="${esc(w.id)}" data-grid-word-orient="${w.orientation}" data-grid-word-text="${esc(w.text)}" title="Am gewünschten Buchstaben greifen und ins Gitter ziehen">
-      ${renderWordGlyph(w.text, w.orientation, { stackVertical: false })}
-      <span class="muted small">${w.length}${w.orientation}</span>
-      ${isLinked ? '<span class="tag-dot">⛓</span>' : ''}
-      ${isPlaced ? '<span class="tag-dot is-ok">✓</span>' : ''}
-    </div>`;
-  };
-
-  const wordsTabHtml = `<div class="tray-words-wrap">
-    <div class="filter-row">
-      <input type="text" id="tray-pattern-input" class="pattern-input-sm" placeholder="Suchen / ?A?…" value="${esc(filter.pattern)}" />
-      <div class="tool-pills">
-        ${(['all', 'H', 'V'] as const)
-          .map(
-            (o) =>
-              `<button type="button" class="pill-btn pill-sm ${filter.orientation === o ? 'is-active' : ''}" data-tray-orient="${o}">${o === 'all' ? 'Alle' : o}</button>`,
-          )
-          .join('')}
-      </div>
-    </div>
-
-    ${
-      clusters.length > 0
-        ? `<div class="tray-cluster-section">
-             <span class="muted small">Anker-Cluster (zieht alle verankerten Wörter mit):</span>
-             <div class="tray-chip-grid">
-               ${clusters
-                 .map((cl) => {
-                   const anchor = cl.members[0];
-                   const anchorWord = anchor ? wordMap.get(anchor.wordId) : undefined;
-                   if (!anchor || !anchorWord) return '';
-                   const label = cl.members.map((m) => wordMap.get(m.wordId)?.text ?? m.wordId).join(' × ');
-                   return `<div class="tray-cluster-chip ${cl.isConsistent ? '' : 'is-conflict'}" data-grid-word-drag="${esc(anchor.wordId)}" data-grid-word-orient="${anchor.orientation}" data-grid-word-text="${esc(anchorWord.text)}">
-                     <span>⛓ ${esc(label)}</span>
-                   </div>`;
-                 })
-                 .join('')}
-             </div>
-           </div>`
-        : ''
-    }
-
-    ${
-      trayH.length > 0
-        ? `<div class="bank-section bank-section-h">
-             <span class="orient-badge is-h">Horizontal (${trayH.length})</span>
-             <div class="tray-chip-grid">${trayH.map(renderTrayWord).join('')}</div>
-           </div>`
-        : ''
-    }
-    ${
-      trayV.length > 0
-        ? `<div class="bank-section bank-section-v">
-             <span class="orient-badge is-v">Vertikal (${trayV.length})</span>
-             <div class="tray-chip-grid">${trayV.map(renderTrayWord).join('')}</div>
-           </div>`
-        : ''
-    }
-  </div>`;
 
   container.innerHTML = `<div class="workspace-grid placement-layout">
     <section class="card grid-card">
@@ -654,21 +786,27 @@ export function renderPlacementView(
         <button type="button" class="pill-btn ${placementTab === 'cell' ? 'is-active' : ''}" data-ptab="cell">
           ${selectedCell ? `Z${selectedCell[0] + 1}·S${selectedCell[1] + 1}` : 'Zelle'}
         </button>
-        <button type="button" class="pill-btn ${placementTab === 'bubbles' ? 'is-active' : ''}" data-ptab="bubbles">Bubbles (${doc.bubbles.length})</button>
-        <button type="button" class="pill-btn ${placementTab === 'words' ? 'is-active' : ''}" data-ptab="words">Wörter</button>
+        <button type="button" class="pill-btn ${placementTab === 'bubbles' ? 'is-active' : ''}" data-ptab="bubbles">Bubbles (${orientBubblesCount})</button>
       </div>
-      <div class="tray-body">
-        ${placementTab === 'cell' ? cellTabHtml : placementTab === 'bubbles' ? bubblesTabHtml : wordsTabHtml}
+      <div class="tray-body" data-scroll-key="placement-tray">
+        ${placementTab === 'cell' ? cellTabHtml : bubblesTabHtml}
       </div>
     </aside>
   </div>`;
 
   const gridHost = container.querySelector<HTMLElement>('#placement-grid-host');
   let activeGhost: PlacementCandidate | null = null;
-  let activeHighlightLine: { readonly orientation: Orientation; readonly index: number; readonly conflict: boolean } | null = null;
+  let activeHighlightLine: {
+    readonly orientation: Orientation;
+    readonly index: number;
+    readonly conflict: boolean;
+  } | null = null;
 
   const paintGrid = (): void => {
     if (!gridHost) return;
+    const prevScroller = gridHost.querySelector<HTMLElement>('.puzzle-grid-scroll');
+    const prevLeft = prevScroller?.scrollLeft ?? 0;
+    const prevTop = prevScroller?.scrollTop ?? 0;
     renderGridCanvas(gridHost, doc, {
       mode: 'placement',
       selectedCell,
@@ -719,6 +857,11 @@ export function renderPlacementView(
         );
       },
     });
+    const nextScroller = gridHost.querySelector<HTMLElement>('.puzzle-grid-scroll');
+    if (nextScroller) {
+      nextScroller.scrollLeft = prevLeft;
+      nextScroller.scrollTop = prevTop;
+    }
   };
 
   paintGrid();
@@ -734,27 +877,13 @@ export function renderPlacementView(
   container.querySelector('#btn-couple-cell')?.addEventListener('click', () => {
     if (selectedCell) cb.onCoupleCellIntersection(selectedCell[0], selectedCell[1]);
   });
+  container.querySelector('#btn-close-perm-drawer')?.addEventListener('click', () => {
+    cb.onSetMatrixPermTarget(null);
+  });
 
-  const bindPatternInput = (selector: string): void => {
-    const inp = container.querySelector<HTMLInputElement>(selector);
-    if (!inp) return;
-    inp.addEventListener('input', () => {
-      const pos = inp.selectionStart ?? inp.value.length;
-      cb.onUpdateFilter({ pattern: inp.value });
-      const next = container.querySelector<HTMLInputElement>(selector);
-      if (next) {
-        next.focus();
-        next.setSelectionRange(pos, pos);
-      }
-    });
-  };
-  bindPatternInput('#placement-pattern-input');
-  bindPatternInput('#tray-pattern-input');
-
-  container.querySelectorAll<HTMLButtonElement>('[data-tray-orient]').forEach((btn) => {
-    btn.addEventListener('click', () =>
-      cb.onUpdateFilter({ orientation: btn.dataset['trayOrient'] as 'all' | Orientation }),
-    );
+  const inp = container.querySelector<HTMLInputElement>('#placement-pattern-input');
+  inp?.addEventListener('input', () => {
+    cb.onUpdateFilter({ pattern: inp.value });
   });
 
   container.querySelectorAll<HTMLButtonElement>('[data-char-pos]').forEach((btn) => {
@@ -764,7 +893,7 @@ export function renderPlacementView(
     });
   });
 
-  // Inline Bubble Split-Chips (Zuweisen / Deselektieren / Rotieren pro Linie / Ausschließen)
+  // Inline Bubble Split-Chips
   container.querySelectorAll<HTMLButtonElement>('[data-assign-line-bid]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const orient = btn.dataset['assignLineOrient'] as Orientation;
@@ -776,7 +905,15 @@ export function renderPlacementView(
     });
   });
 
-  container.querySelectorAll<HTMLButtonElement>('[data-cycle-line-bid], [data-cycle-line-idx]').forEach((btn) => {
+  container.querySelectorAll<HTMLButtonElement>('[data-toggle-perm-bubble]').forEach((btn) => {
+    btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const bId = btn.dataset['togglePermBubble'];
+      if (bId) cb.onToggleExpandedPermBubble(bId);
+    });
+  });
+
+  container.querySelectorAll<HTMLButtonElement>('[data-cycle-line-idx]').forEach((btn) => {
     btn.addEventListener('click', (ev) => {
       ev.stopPropagation();
       const orient = btn.dataset['cycleLineOrient'] as Orientation | undefined;
@@ -807,6 +944,47 @@ export function renderPlacementView(
     });
   });
 
+  // Per-Permutation Chips (in Cell Inspector & Logic Matrix Perm Drawer)
+  const parseOrder = (raw: string | undefined): readonly number[] =>
+    (raw ?? '')
+      .split(',')
+      .map(Number)
+      .filter((n) => Number.isFinite(n) && n > 0);
+
+  container.querySelectorAll<HTMLButtonElement>('[data-assign-perm-order]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const orient = btn.dataset['assignPermOrient'] as Orientation;
+      const idx = Number(btn.dataset['assignPermIdx'] ?? '0');
+      const bId = btn.dataset['assignPermBid']!;
+      const isActive = btn.dataset['assignPermActive'] === '1';
+      const order = parseOrder(btn.dataset['assignPermOrder']);
+      if (isActive) cb.onClearLineBubble(orient, idx);
+      else cb.onAssignLineBubble(orient, idx, bId, order);
+    });
+  });
+
+  container.querySelectorAll<HTMLButtonElement>('[data-excl-perm-order]').forEach((btn) => {
+    btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const orient = btn.dataset['exclPermOrient'] as Orientation;
+      const idx = Number(btn.dataset['exclPermIdx'] ?? '0');
+      const bId = btn.dataset['exclPermBid']!;
+      const order = parseOrder(btn.dataset['exclPermOrder']);
+      cb.onToggleLineBubbleOrderExclusion(orient, idx, bId, order);
+    });
+  });
+
+  container.querySelectorAll<HTMLElement>('[data-ctx-perm-order]').forEach((chip) => {
+    chip.addEventListener('contextmenu', (ev) => {
+      ev.preventDefault();
+      const orient = chip.dataset['ctxPermOrient'] as Orientation;
+      const idx = Number(chip.dataset['ctxPermIdx'] ?? '0');
+      const bId = chip.dataset['ctxPermBid']!;
+      const order = parseOrder(chip.dataset['ctxPermOrder']);
+      cb.onToggleLineBubbleOrderExclusion(orient, idx, bId, order);
+    });
+  });
+
   container.querySelectorAll<HTMLButtonElement>('[data-clear-line-btn]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const [orient, idxStr] = (btn.dataset['clearLineBtn'] ?? 'H:0').split(':');
@@ -815,11 +993,6 @@ export function renderPlacementView(
   });
 
   // Logic Matrix Events
-  container.querySelectorAll<HTMLButtonElement>('[data-matrix-orient]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      cb.onSetMatrixOrientation(btn.dataset['matrixOrient'] as Orientation);
-    });
-  });
   container.querySelectorAll<HTMLButtonElement>('[data-matrix-mode]').forEach((btn) => {
     btn.addEventListener('click', () => {
       cb.onSetMatrixMode(btn.dataset['matrixMode'] as PlacementMatrixMode);
@@ -843,6 +1016,8 @@ export function renderPlacementView(
       if (state.placementMatrixMode === 'assign') {
         if (isAssigned) cb.onClearLineBubble(orient, idx);
         else cb.onAssignLineBubble(orient, idx, bId);
+      } else if (state.placementMatrixMode === 'perms') {
+        cb.onSetMatrixPermTarget({ orientation: orient, lineIndex: idx, bubbleId: bId });
       } else {
         cb.onToggleLineBubbleExclusion(orient, idx, bId);
       }
@@ -877,7 +1052,6 @@ export function renderPlacementView(
     });
   });
 
-  // Tap auf bereits platziertes Wort in Kandidatenliste -> direkt deselektieren!
   container.querySelectorAll<HTMLButtonElement>('[data-cand-word]').forEach((btn) => {
     const wordId = btn.dataset['candWord']!;
     const row = Number(btn.dataset['candRow'] ?? '0');
@@ -932,6 +1106,7 @@ export function renderPlacementView(
     return null;
   };
 
+  // Draggable Bubble-Header direkt in der Logik-Matrix
   container.querySelectorAll<HTMLElement>('[data-drag-bubble]').forEach((el) => {
     const bId = el.dataset['dragBubble']!;
     const bubble = doc.bubbles.find((b) => b.id === bId);
@@ -992,7 +1167,7 @@ export function renderPlacementView(
     );
   });
 
-  // Drag aus Tray: merkt sich den exakt getouchten Buchstaben (`data-letter-idx`)!
+  // Cluster-Drag (wenn keine Zelle selektiert)
   container.querySelectorAll<HTMLElement>('[data-grid-word-drag]').forEach((el) => {
     const wordId = el.dataset['gridWordDrag']!;
     const orientation = el.dataset['gridWordOrient'] as Orientation;

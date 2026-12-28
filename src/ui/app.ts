@@ -1,6 +1,6 @@
 import { buildAlignPiece, hasAnyPossibleAlignment } from '../model/clusters.ts';
 import { checkVictory } from '../model/conflicts.ts';
-import type { AppStep, ClaimCertainty } from '../model/types.ts';
+import type { AppStep, ClaimCertainty, Orientation } from '../model/types.ts';
 import {
   addWordLink,
   appendBubbleSlot,
@@ -34,17 +34,17 @@ import {
   restoreBranch,
   serializeDocument,
   setActiveBubbleId,
+  setActiveOrientation,
   setActiveScenario,
-  setBubblesOrientation,
   setCellCharPos,
   setClaimMode,
   setFilter,
   setFixedLetter,
   setLinkSourceWordId,
+  setMatrixPermTarget,
   setNotice,
   setPlacementCertainty,
   setPlacementMatrixMode,
-  setPlacementMatrixOrientation,
   setPlacementTab,
   setPuzzleName,
   setScenarioBubbleCount,
@@ -55,8 +55,10 @@ import {
   setWordList,
   toggleCrossLength,
   toggleCrossLetter,
+  toggleExpandedPermBubble,
   toggleHBarrier,
   toggleLineBubbleExclusion,
+  toggleLineBubbleOrderExclusion,
   toggleVBarrier,
   toggleWordPlacementExclusion,
   undo,
@@ -80,6 +82,7 @@ export function mountApp(root: HTMLElement): void {
   }
 
   let noticeTimer: number | null = null;
+  let lastRenderedStep: AppStep = state.step;
 
   const showNotice = (msg: string): void => {
     state = setNotice(state, msg);
@@ -129,7 +132,33 @@ export function mountApp(root: HTMLElement): void {
   };
 
   const render = (): void => {
+    // Scroll-Position & Fokus sichern, damit Klicks nie nach oben springen
+    const savedWinX = window.scrollX;
+    const savedWinY = window.scrollY;
+    const prevHeight = root.offsetHeight;
+    const savedScrolls = new Map<string, { readonly top: number; readonly left: number }>();
+    root.querySelectorAll<HTMLElement>('[data-scroll-key]').forEach((el) => {
+      const key = el.dataset['scrollKey'];
+      if (key) savedScrolls.set(key, { top: el.scrollTop, left: el.scrollLeft });
+    });
+    const activeEl = document.activeElement;
+    const savedFocus =
+      activeEl instanceof HTMLInputElement || activeEl instanceof HTMLTextAreaElement
+        ? activeEl.id && root.contains(activeEl)
+          ? {
+              id: activeEl.id,
+              start: activeEl.selectionStart,
+              end: activeEl.selectionEnd,
+            }
+          : null
+        : null;
+    if (prevHeight > 0 && lastRenderedStep === state.step) {
+      root.style.minHeight = `${prevHeight}px`;
+    }
+
     const victory = checkVictory(state.doc);
+    const countH = state.doc.setup.words.filter((w) => w.orientation === 'H').length;
+    const countV = state.doc.setup.words.filter((w) => w.orientation === 'V').length;
     const progressBadge = victory.solved
       ? `<span class="badge badge-ok">✓ Gelöst!</span>`
       : `<span class="badge ${victory.conflictCount > 0 ? 'badge-err' : ''}">H ${victory.placedH}/${victory.totalH} · V ${victory.placedV}/${victory.totalV}</span>`;
@@ -146,6 +175,11 @@ export function mountApp(root: HTMLElement): void {
       ? `<button type="button" class="btn btn-restore btn-sm" id="btn-restore-branch" title="Zurück zu ${esc(state.branchSnapshot.label)}">↩ Restore</button>
          <button type="button" class="btn btn-ghost btn-sm" id="btn-discard-branch" title="Branch-Tag verwerfen und aktuellen Stand behalten">✓</button>`
       : `<button type="button" class="btn btn-secondary btn-sm" id="btn-create-branch" title="Aktuellen Stand als Rücksprungpunkt merken">⎇ Branch</button>`;
+
+    const orientNote =
+      state.step === 'crosses'
+        ? `<span class="global-orient-note">(Kreuze zeigt H &amp; V)</span>`
+        : '';
 
     root.innerHTML = `<div class="app-shell">
       <header class="topbar">
@@ -176,6 +210,18 @@ export function mountApp(root: HTMLElement): void {
         </div>
       </header>
 
+      <div class="global-orient-bar" role="tablist" aria-label="Globale Ausrichtung">
+        <button type="button" role="tab" aria-selected="${state.activeOrientation === 'H'}" class="global-orient-btn is-h ${state.activeOrientation === 'H' ? 'is-active' : ''}" data-global-orient="H">
+          <span>Horizontal</span>
+          <span class="orient-tab-meta">${state.doc.setup.rows} Z · ${countH} W</span>
+        </button>
+        <button type="button" role="tab" aria-selected="${state.activeOrientation === 'V'}" class="global-orient-btn is-v ${state.activeOrientation === 'V' ? 'is-active' : ''}" data-global-orient="V">
+          <span>Vertikal</span>
+          <span class="orient-tab-meta">${state.doc.setup.cols} S · ${countV} W</span>
+        </button>
+        ${orientNote}
+      </div>
+
       <nav class="phase-stepper" aria-label="Arbeitsschritte">
         ${stepBtn('setup', '1. Setup')}
         ${stepBtn('bubbles', `2. Bubbles<span class="phase-meta"> (${state.doc.bubbles.length})</span>`)}
@@ -187,6 +233,12 @@ export function mountApp(root: HTMLElement): void {
       <div id="align-dialog-host"></div>
       ${state.notice ? `<div class="notice-bar">${esc(state.notice)}</div>` : ''}
     </div>`;
+
+    root.querySelectorAll<HTMLButtonElement>('[data-global-orient]').forEach((btn) => {
+      btn.addEventListener('click', () =>
+        update(setActiveOrientation(state, btn.dataset['globalOrient'] as Orientation), false),
+      );
+    });
 
     root.querySelectorAll<HTMLButtonElement>('[data-step]').forEach((btn) => {
       btn.addEventListener('click', () =>
@@ -259,7 +311,6 @@ export function mountApp(root: HTMLElement): void {
         });
       } else if (state.step === 'bubbles') {
         renderBubblesView(main, state, {
-          onSetOrientation: (orient) => update(setBubblesOrientation(state, orient), false),
           onUpdateFilter: (patch) => update(setFilter(state, patch), false),
           onCreateBubble: (orient, slots) => {
             const beforeCount = state.doc.bubbles.length;
@@ -304,18 +355,21 @@ export function mountApp(root: HTMLElement): void {
           onSelectCell: (r, c) => update(setSelectedCell(state, [r, c], true), false),
           onSetPlacementTab: (tab) => update(setPlacementTab(state, tab), false),
           onSetCharPos: (orient, pos) => update(setCellCharPos(state, orient, pos), false),
-          onAssignLineBubble: (orient, idx, bId) => {
-            update(assignLineBubble(state, orient, idx, bId));
+          onAssignLineBubble: (orient, idx, bId, explicitOrder) => {
+            update(assignLineBubble(state, orient, idx, bId, explicitOrder));
             showNotice(`Bubble auf ${orient === 'H' ? 'Z' : 'S'}${idx + 1} gesetzt`);
           },
           onClearLineBubble: (orient, idx) => update(clearLineBubble(state, orient, idx)),
           onCycleLineBubbleOrder: (orient, idx) => update(cycleLineBubbleOrder(state, orient, idx, 1)),
           onToggleLineBubbleExclusion: (orient, idx, bId) =>
             update(toggleLineBubbleExclusion(state, orient, idx, bId)),
+          onToggleLineBubbleOrderExclusion: (orient, idx, bId, order) =>
+            update(toggleLineBubbleOrderExclusion(state, orient, idx, bId, order)),
+          onToggleExpandedPermBubble: (bId) =>
+            update(toggleExpandedPermBubble(state, bId), false),
+          onSetMatrixPermTarget: (target) => update(setMatrixPermTarget(state, target), false),
           onToggleWordExclusion: (wordId, r, c) =>
             update(toggleWordPlacementExclusion(state, wordId, r, c)),
-          onSetMatrixOrientation: (orient) =>
-            update(setPlacementMatrixOrientation(state, orient), false),
           onSetMatrixMode: (mode) => update(setPlacementMatrixMode(state, mode), false),
           onPlaceWord: (wordId, r, c) => update(placeWordWithCluster(state, wordId, r, c)),
           onRemovePlacement: (wordId, includeCluster) =>
@@ -349,6 +403,36 @@ export function mountApp(root: HTMLElement): void {
         onCancel: () => update(closeAlignDialog(state), false),
       });
     }
+
+    // Scroll-Positionen & Fokus wiederherstellen
+    root.querySelectorAll<HTMLElement>('[data-scroll-key]').forEach((el) => {
+      const key = el.dataset['scrollKey'];
+      const saved = key ? savedScrolls.get(key) : undefined;
+      if (saved) {
+        el.scrollTop = saved.top;
+        el.scrollLeft = saved.left;
+      }
+    });
+    if (lastRenderedStep === state.step) {
+      window.scrollTo(savedWinX, savedWinY);
+    }
+    if (savedFocus) {
+      const target = root.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+        `#${CSS.escape(savedFocus.id)}`,
+      );
+      if (target) {
+        target.focus({ preventScroll: true });
+        if (savedFocus.start !== null && savedFocus.end !== null) {
+          try {
+            target.setSelectionRange(savedFocus.start, savedFocus.end);
+          } catch {
+            // Eingabetyp unterstützt keine Selektion
+          }
+        }
+      }
+    }
+    root.style.minHeight = '';
+    lastRenderedStep = state.step;
   };
 
   window.addEventListener('keydown', (ev) => {

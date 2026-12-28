@@ -18,6 +18,36 @@ export function canonicalizeSlots(slots: readonly number[]): readonly number[] {
     .sort((a, b) => b - a);
 }
 
+export function compareBubbleMultisets(
+  a: readonly number[],
+  b: readonly number[],
+): number {
+  const ca = canonicalizeSlots(a);
+  const cb = canonicalizeSlots(b);
+  if (ca.length === 0 && cb.length === 0) return 0;
+  if (ca.length === 0) return 1;
+  if (cb.length === 0) return -1;
+  const minLen = Math.min(ca.length, cb.length);
+  for (let i = 0; i < minLen; i += 1) {
+    const diff = (cb[i] ?? 0) - (ca[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return cb.length - ca.length;
+}
+
+export function sortBubblesCanonical(
+  bubbles: readonly CombinatoricsBubble[],
+): readonly CombinatoricsBubble[] {
+  return [...bubbles].sort((a, b) => {
+    if (a.orientation !== b.orientation) {
+      return a.orientation === 'H' ? -1 : 1;
+    }
+    const cmp = compareBubbleMultisets(a.slots, b.slots);
+    if (cmp !== 0) return cmp;
+    return a.id.localeCompare(b.id);
+  });
+}
+
 export function bubbleMultisetKey(
   orientation: Orientation,
   slots: readonly number[],

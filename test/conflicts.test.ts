@@ -318,4 +318,75 @@ describe('multiset evaluation, per-line orders, and worldline exclusions', () =>
     expect(arnoIdx).toBeGreaterThan(firstOpenIdx);
     expect(dameIdx).toBeGreaterThan(arnoIdx);
   });
+
+  it('rolls up per-permutation exclusions into effective bubble exclusion and sorts candidates descending', () => {
+    const base = createDocumentFromSetup(createPreset168());
+    const bubbles: readonly CombinatoricsBubble[] = [
+      { id: 'b554', orientation: 'H', slots: [5, 5, 4] },
+      { id: 'b644', orientation: 'H', slots: [6, 4, 4] },
+      { id: 'b77', orientation: 'H', slots: [7, 7] },
+    ];
+
+    // Row 2 (Z3) has no barriers
+    const doc0: PuzzleDocument = { ...base, bubbles };
+    const s0 = summarizeLineWorldlines(doc0, 'H', 2);
+    expect(s0.candidates.map((c) => c.bubble.id)).toEqual(['b77', 'b644', 'b554']);
+    const c554Init = s0.candidates.find((c) => c.bubble.id === 'b554')!;
+    expect(c554Init.viableOrderCount).toBe(3);
+    expect(c554Init.openOrderCount).toBe(3);
+    expect(c554Init.isOpen).toBe(true);
+    expect(s0.openCount).toBe(3);
+
+    // Exclude 2 of 3 permutations of 5+5+4 -> still open with 1 remaining permutation
+    const doc1: PuzzleDocument = {
+      ...doc0,
+      exclusions: {
+        lineBubbles: [
+          { orientation: 'H', lineIndex: 2, bubbleId: 'b554', order: [5, 5, 4], certainty: 'fact' },
+          { orientation: 'H', lineIndex: 2, bubbleId: 'b554', order: [5, 4, 5], certainty: 'fact' },
+        ],
+        wordPlacements: [],
+      },
+    };
+    const s1 = summarizeLineWorldlines(doc1, 'H', 2);
+    const c554Partial = s1.candidates.find((c) => c.bubble.id === 'b554')!;
+    expect(c554Partial.openOrderCount).toBe(1);
+    expect(c554Partial.isOpen).toBe(true);
+    expect(c554Partial.isEffectivelyExcluded).toBe(false);
+    expect(s1.openCount).toBe(3);
+
+    // Exclude the 3rd permutation [4,5,5] -> entire 5+5+4 multiset effectively excluded (fact)
+    const doc2: PuzzleDocument = {
+      ...doc1,
+      exclusions: {
+        lineBubbles: [
+          ...doc1.exclusions!.lineBubbles,
+          { orientation: 'H', lineIndex: 2, bubbleId: 'b554', order: [4, 5, 5], certainty: 'fact' },
+        ],
+        wordPlacements: [],
+      },
+    };
+    const s2 = summarizeLineWorldlines(doc2, 'H', 2);
+    const c554All = s2.candidates.find((c) => c.bubble.id === 'b554')!;
+    expect(c554All.openOrderCount).toBe(0);
+    expect(c554All.isOpen).toBe(false);
+    expect(c554All.isEffectivelyExcluded).toBe(true);
+    expect(c554All.effectiveExclusionCertainty).toBe('fact');
+    expect(s2.openCount).toBe(2);
+
+    // Exclude 6+4+4 wholly -> 7+7 becomes naked single
+    const doc3: PuzzleDocument = {
+      ...doc2,
+      exclusions: {
+        lineBubbles: [
+          ...doc2.exclusions!.lineBubbles,
+          { orientation: 'H', lineIndex: 2, bubbleId: 'b644', certainty: 'assumption' },
+        ],
+        wordPlacements: [],
+      },
+    };
+    const s3 = summarizeLineWorldlines(doc3, 'H', 2);
+    expect(s3.openCount).toBe(1);
+    expect(s3.nakedSingleBubbleId).toBe('b77');
+  });
 });

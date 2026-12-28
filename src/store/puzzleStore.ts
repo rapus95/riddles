@@ -9,9 +9,11 @@ import {
   canonicalizeSlots,
   nextUniquePermutation,
   sameMultiset,
+  sortBubblesCanonical,
+  uniquePermutations,
 } from '../model/combinatorics.ts';
 import { evaluateBubbleMultisetOnLine, getLineBubbleSlots } from '../model/conflicts.ts';
-import { EMPTY_EXCLUSIONS } from '../model/exclusions.ts';
+import { EMPTY_EXCLUSIONS, summarizeLineWorldlines } from '../model/exclusions.ts';
 import { parseWordList } from '../model/parser.ts';
 import { createDocumentFromSetup, createPreset168 } from '../model/presets.ts';
 import {
@@ -36,8 +38,14 @@ import {
   type WordPlacementExclusion,
 } from '../model/types.ts';
 
-export type PlacementDrawerTab = 'cell' | 'bubbles' | 'words';
-export type PlacementMatrixMode = 'exclude' | 'assign';
+export type PlacementDrawerTab = 'cell' | 'bubbles';
+export type PlacementMatrixMode = 'exclude' | 'assign' | 'perms';
+
+export type MatrixPermTarget = {
+  readonly orientation: Orientation;
+  readonly lineIndex: number;
+  readonly bubbleId: string;
+};
 
 export type StoreState = {
   readonly doc: PuzzleDocument;
@@ -50,8 +58,9 @@ export type StoreState = {
   readonly filter: WordFilter;
   readonly setupToolMode: SetupToolMode;
   readonly placementTab: PlacementDrawerTab;
-  readonly placementMatrixOrientation: Orientation;
   readonly placementMatrixMode: PlacementMatrixMode;
+  readonly expandedPermBubbleId: string | null;
+  readonly matrixPermTarget: MatrixPermTarget | null;
   readonly linkSourceWordId: string | null;
   readonly claimMode: ClaimCertainty;
   readonly branchSnapshot: BranchSnapshot | null;
@@ -62,7 +71,7 @@ export type StoreState = {
   readonly cellCharPosV: number | null;
   readonly activeScenarioIdH: string | null;
   readonly activeScenarioIdV: string | null;
-  readonly bubblesOrientation: Orientation;
+  readonly activeOrientation: Orientation;
   readonly notice: string | null;
 };
 
@@ -107,8 +116,9 @@ export function createInitialStore(setup?: PuzzleSetup): StoreState {
     },
     setupToolMode: 'auto',
     placementTab: 'cell',
-    placementMatrixOrientation: 'H',
     placementMatrixMode: 'exclude',
+    expandedPermBubbleId: null,
+    matrixPermTarget: null,
     linkSourceWordId: null,
     claimMode: 'assumption',
     branchSnapshot: null,
@@ -119,7 +129,7 @@ export function createInitialStore(setup?: PuzzleSetup): StoreState {
     cellCharPosV: null,
     activeScenarioIdH: null,
     activeScenarioIdV: null,
-    bubblesOrientation: 'H',
+    activeOrientation: 'H',
     notice: null,
   };
 }
@@ -155,20 +165,33 @@ export function setPlacementTab(state: StoreState, tab: PlacementDrawerTab): Sto
   return { ...state, placementTab: tab };
 }
 
-export function setPlacementMatrixOrientation(
-  state: StoreState,
-  orientation: Orientation,
-): StoreState {
-  if (state.placementMatrixOrientation === orientation) return state;
-  return { ...state, placementMatrixOrientation: orientation };
-}
-
 export function setPlacementMatrixMode(
   state: StoreState,
   mode: PlacementMatrixMode,
 ): StoreState {
   if (state.placementMatrixMode === mode) return state;
-  return { ...state, placementMatrixMode: mode };
+  return {
+    ...state,
+    placementMatrixMode: mode,
+    ...(mode !== 'perms' ? { matrixPermTarget: null } : {}),
+  };
+}
+
+export function toggleExpandedPermBubble(
+  state: StoreState,
+  bubbleId: string,
+): StoreState {
+  return {
+    ...state,
+    expandedPermBubbleId: state.expandedPermBubbleId === bubbleId ? null : bubbleId,
+  };
+}
+
+export function setMatrixPermTarget(
+  state: StoreState,
+  target: MatrixPermTarget | null,
+): StoreState {
+  return { ...state, matrixPermTarget: target };
 }
 
 export function setClaimMode(state: StoreState, mode: ClaimCertainty): StoreState {
@@ -370,12 +393,12 @@ export function setCellCharPos(
     : { ...state, cellCharPosV: charPos };
 }
 
-export function setBubblesOrientation(
+export function setActiveOrientation(
   state: StoreState,
   orientation: Orientation,
 ): StoreState {
-  if (state.bubblesOrientation === orientation) return state;
-  return { ...state, bubblesOrientation: orientation };
+  if (state.activeOrientation === orientation) return state;
+  return { ...state, activeOrientation: orientation, matrixPermTarget: null };
 }
 
 export function openAlignDialog(
@@ -568,6 +591,19 @@ function stripLineOrdersForBubble(
   return { H: nextH, V: nextV };
 }
 
+function sameOrderList(
+  a: readonly number[] | undefined,
+  b: readonly number[] | undefined,
+): boolean {
+  if (a === undefined && b === undefined) return true;
+  if (a === undefined || b === undefined) return false;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
 export function createBubble(
   state: StoreState,
   orientation: Orientation,
@@ -592,7 +628,7 @@ export function createBubble(
     state,
     {
       ...state.doc,
-      bubbles: [...state.doc.bubbles, bubble],
+      bubbles: sortBubblesCanonical([...state.doc.bubbles, bubble]),
     },
     { activeBubbleId: id },
   );
@@ -607,8 +643,16 @@ export function appendBubbleSlot(
   const target = state.doc.bubbles.find((b) => b.id === bubbleId);
   if (!target) return state;
   const nextSlots = canonicalizeSlots([...target.slots, length]);
-  const bubbles = state.doc.bubbles.map((b) =>
-    b.id === bubbleId ? { ...b, slots: nextSlots } : b,
+  const bubbles = sortBubblesCanonical(
+    state.doc.bubbles.map((b) =>
+      b.id === bubbleId ? { ...b, slots: nextSlots } : b,
+    ),
+  );
+  const prevExcl = state.doc.exclusions ?? EMPTY_EXCLUSIONS;
+  const lineBubblesExcl = prevExcl.lineBubbles.map((e) =>
+    e.bubbleId === bubbleId && e.order !== undefined
+      ? { orientation: e.orientation, lineIndex: e.lineIndex, bubbleId: e.bubbleId, certainty: e.certainty }
+      : e,
   );
   return commitDoc(
     state,
@@ -616,6 +660,7 @@ export function appendBubbleSlot(
       ...state.doc,
       bubbles,
       lineBubbleOrders: stripLineOrdersForBubble(state.doc, bubbleId),
+      exclusions: { lineBubbles: lineBubblesExcl, wordPlacements: prevExcl.wordPlacements },
     },
     { activeBubbleId: bubbleId },
   );
@@ -635,14 +680,21 @@ export function removeBubbleSlot(
   bubbleId: string,
   slotIndex: number,
 ): StoreState {
-  const bubbles = state.doc.bubbles.map((b) => {
-    if (b.id !== bubbleId) return b;
-    return { ...b, slots: canonicalizeSlots(b.slots.filter((_, i) => i !== slotIndex)) };
-  });
+  const bubbles = sortBubblesCanonical(
+    state.doc.bubbles.map((b) => {
+      if (b.id !== bubbleId) return b;
+      return { ...b, slots: canonicalizeSlots(b.slots.filter((_, i) => i !== slotIndex)) };
+    }),
+  );
+  const prevExcl = state.doc.exclusions ?? EMPTY_EXCLUSIONS;
+  const lineBubblesExcl = prevExcl.lineBubbles.filter(
+    (e) => !(e.bubbleId === bubbleId && e.order !== undefined),
+  );
   return commitDoc(state, {
     ...state.doc,
     bubbles,
     lineBubbleOrders: stripLineOrdersForBubble(state.doc, bubbleId),
+    exclusions: { lineBubbles: lineBubblesExcl, wordPlacements: prevExcl.wordPlacements },
   });
 }
 
@@ -715,9 +767,11 @@ export function mergeBubbles(
   if (src.orientation !== target.orientation) return state;
 
   const mergedSlots = canonicalizeSlots([...target.slots, ...src.slots]);
-  const bubbles = state.doc.bubbles
-    .filter((b) => b.id !== sourceBubbleId)
-    .map((b) => (b.id === targetBubbleId ? { ...b, slots: mergedSlots } : b));
+  const bubbles = sortBubblesCanonical(
+    state.doc.bubbles
+      .filter((b) => b.id !== sourceBubbleId)
+      .map((b) => (b.id === targetBubbleId ? { ...b, slots: mergedSlots } : b)),
+  );
 
   const nextH: Record<number, string> = {};
   for (const [k, v] of Object.entries(state.doc.lineBubbles.H)) {
@@ -821,10 +875,18 @@ export function assignLineBubble(
 ): StoreState {
   const bubble = state.doc.bubbles.find((b) => b.id === bubbleId);
   if (!bubble) return state;
-  const order =
-    explicitOrder && sameMultiset(explicitOrder, bubble.slots)
-      ? [...explicitOrder]
+
+  let order: number[];
+  if (explicitOrder && sameMultiset(explicitOrder, bubble.slots)) {
+    order = [...explicitOrder];
+  } else {
+    const summary = summarizeLineWorldlines(state.doc, orientation, lineIndex);
+    const cand = summary.candidates.find((c) => c.bubble.id === bubbleId);
+    const firstOpen = cand?.permutations.find((p) => p.isOpen)?.order;
+    order = firstOpen
+      ? [...firstOpen]
       : [...evaluateBubbleMultisetOnLine(state.doc, bubble, orientation, lineIndex).bestOrder];
+  }
 
   const nextLineBubbles =
     orientation === 'H'
@@ -844,7 +906,13 @@ export function assignLineBubble(
   const prevExcl = state.doc.exclusions ?? EMPTY_EXCLUSIONS;
   const exclusions: PuzzleExclusions = {
     lineBubbles: prevExcl.lineBubbles.filter(
-      (e) => !(e.orientation === orientation && e.lineIndex === lineIndex && e.bubbleId === bubbleId),
+      (e) =>
+        !(
+          e.orientation === orientation &&
+          e.lineIndex === lineIndex &&
+          e.bubbleId === bubbleId &&
+          (e.order === undefined || sameOrderList(e.order, order))
+        ),
     ),
     wordPlacements: prevExcl.wordPlacements,
   };
@@ -923,18 +991,29 @@ export function toggleLineBubbleExclusion(
   bubbleId: string,
 ): StoreState {
   const prevExcl = state.doc.exclusions ?? EMPTY_EXCLUSIONS;
-  const existingIdx = prevExcl.lineBubbles.findIndex(
+  const summary = summarizeLineWorldlines(state.doc, orientation, lineIndex);
+  const cand = summary.candidates.find((c) => c.bubble.id === bubbleId);
+  const hasWhole = prevExcl.lineBubbles.some(
     (e) =>
       e.orientation === orientation &&
       e.lineIndex === lineIndex &&
       e.bubbleId === bubbleId &&
       e.order === undefined,
   );
-  if (existingIdx >= 0) {
+
+  // Wenn ganze Bubble oder alle gültigen Permutationen ausgeschlossen sind -> komplett wiederherstellen
+  if (hasWhole || cand?.isEffectivelyExcluded) {
     return commitDoc(state, {
       ...state.doc,
       exclusions: {
-        lineBubbles: prevExcl.lineBubbles.filter((_, i) => i !== existingIdx),
+        lineBubbles: prevExcl.lineBubbles.filter(
+          (e) =>
+            !(
+              e.orientation === orientation &&
+              e.lineIndex === lineIndex &&
+              e.bubbleId === bubbleId
+            ),
+        ),
         wordPlacements: prevExcl.wordPlacements,
       },
     });
@@ -949,7 +1028,17 @@ export function toggleLineBubbleExclusion(
   let nextDoc: PuzzleDocument = {
     ...state.doc,
     exclusions: {
-      lineBubbles: [...prevExcl.lineBubbles, nextEntry],
+      lineBubbles: [
+        ...prevExcl.lineBubbles.filter(
+          (e) =>
+            !(
+              e.orientation === orientation &&
+              e.lineIndex === lineIndex &&
+              e.bubbleId === bubbleId
+            ),
+        ),
+        nextEntry,
+      ],
       wordPlacements: prevExcl.wordPlacements,
     },
   };
@@ -979,6 +1068,119 @@ export function toggleLineBubbleExclusion(
           ? { H: nextCertMap, V: prevCert.V }
           : { H: prevCert.H, V: nextCertMap },
     };
+  }
+
+  return commitDoc(state, nextDoc);
+}
+
+export function toggleLineBubbleOrderExclusion(
+  state: StoreState,
+  orientation: Orientation,
+  lineIndex: number,
+  bubbleId: string,
+  order: readonly number[],
+): StoreState {
+  const bubble = state.doc.bubbles.find((b) => b.id === bubbleId);
+  if (!bubble || !sameMultiset(order, bubble.slots)) return state;
+
+  const prevExcl = state.doc.exclusions ?? EMPTY_EXCLUSIONS;
+  const explicitIdx = prevExcl.lineBubbles.findIndex(
+    (e) =>
+      e.orientation === orientation &&
+      e.lineIndex === lineIndex &&
+      e.bubbleId === bubbleId &&
+      e.order !== undefined &&
+      sameOrderList(e.order, order),
+  );
+  if (explicitIdx >= 0) {
+    return commitDoc(state, {
+      ...state.doc,
+      exclusions: {
+        lineBubbles: prevExcl.lineBubbles.filter((_, i) => i !== explicitIdx),
+        wordPlacements: prevExcl.wordPlacements,
+      },
+    });
+  }
+
+  // Wenn ganze Bubble ausgeschlossen war: in explizite Ausschlüsse für alle ANDEREN Permutationen aufspalten
+  const wholeExcl = prevExcl.lineBubbles.find(
+    (e) =>
+      e.orientation === orientation &&
+      e.lineIndex === lineIndex &&
+      e.bubbleId === bubbleId &&
+      e.order === undefined,
+  );
+  if (wholeExcl) {
+    const others = uniquePermutations(bubble.slots).filter((p) => !sameOrderList(p, order));
+    const replacement: LineBubbleExclusion[] = others.map((p) => ({
+      orientation,
+      lineIndex,
+      bubbleId,
+      order: [...p],
+      certainty: wholeExcl.certainty,
+    }));
+    return commitDoc(state, {
+      ...state.doc,
+      exclusions: {
+        lineBubbles: [
+          ...prevExcl.lineBubbles.filter(
+            (e) =>
+              !(
+                e.orientation === orientation &&
+                e.lineIndex === lineIndex &&
+                e.bubbleId === bubbleId
+              ),
+          ),
+          ...replacement,
+        ],
+        wordPlacements: prevExcl.wordPlacements,
+      },
+    });
+  }
+
+  const nextEntry: LineBubbleExclusion = {
+    orientation,
+    lineIndex,
+    bubbleId,
+    order: [...order],
+    certainty: state.claimMode,
+  };
+  let nextDoc: PuzzleDocument = {
+    ...state.doc,
+    exclusions: {
+      lineBubbles: [...prevExcl.lineBubbles, nextEntry],
+      wordPlacements: prevExcl.wordPlacements,
+    },
+  };
+
+  // Wenn exakt diese Permutation aktuell auf dieser Linie zugewiesen ist -> Zuweisung aufheben
+  if (state.doc.lineBubbles[orientation][lineIndex] === bubbleId) {
+    const currentOrder = getLineBubbleSlots(state.doc, orientation, lineIndex);
+    if (sameOrderList(currentOrder ?? bubble.slots, order)) {
+      const nextMap: Record<number, string> = { ...state.doc.lineBubbles[orientation] };
+      delete nextMap[lineIndex];
+      const prevOrders: LineBubbleOrders = state.doc.lineBubbleOrders ?? { H: {}, V: {} };
+      const nextOrdersMap: Record<number, readonly number[]> = { ...prevOrders[orientation] };
+      delete nextOrdersMap[lineIndex];
+      const prevCert: LineBubbleCertainties = state.doc.lineBubbleCertainty ?? { H: {}, V: {} };
+      const nextCertMap: Record<number, ClaimCertainty> = { ...prevCert[orientation] };
+      delete nextCertMap[lineIndex];
+      nextDoc = {
+        ...nextDoc,
+        lineBubbles:
+          orientation === 'H'
+            ? { H: nextMap, V: state.doc.lineBubbles.V }
+            : { H: state.doc.lineBubbles.H, V: nextMap },
+        lineBubbleOrders:
+          orientation === 'H'
+            ? { H: nextOrdersMap, V: prevOrders.V }
+            : { H: prevOrders.H, V: nextOrdersMap },
+        lineBubbleCertainty:
+          orientation === 'H'
+            ? { H: nextCertMap, V: prevCert.V }
+            : { H: prevCert.H, V: nextCertMap },
+      };
+    }
   }
 
   return commitDoc(state, nextDoc);
@@ -1164,7 +1366,9 @@ export function migrateDocument(raw: PuzzleDocument): PuzzleDocument {
       bubbles.push({ ...b, slots: canon });
     }
   }
-  const validBubbleIds = new Set(bubbles.map((b) => b.id));
+  const sortedBubbles = sortBubblesCanonical(bubbles);
+  const bubbleById = new Map(sortedBubbles.map((b) => [b.id, b]));
+  const validBubbleIds = new Set(sortedBubbles.map((b) => b.id));
   const validWordIds = new Set(raw.setup.words.map((w) => w.id));
 
   // 3. lineBubbles, lineBubbleOrders, lineBubbleCertainty remappen
@@ -1212,7 +1416,12 @@ export function migrateDocument(raw: PuzzleDocument): PuzzleDocument {
   for (const e of Array.isArray(rawExcl.lineBubbles) ? rawExcl.lineBubbles : []) {
     const mapped = idRemap.get(e.bubbleId);
     if (!mapped || !validBubbleIds.has(mapped)) continue;
-    const orderKey = e.order ? e.order.join('+') : '*';
+    const mappedBubble = bubbleById.get(mapped);
+    const keepOrder =
+      Array.isArray(e.order) && mappedBubble && sameMultiset(e.order, mappedBubble.slots)
+        ? [...e.order]
+        : undefined;
+    const orderKey = keepOrder ? keepOrder.join('+') : '*';
     const key = `${e.orientation}:${e.lineIndex}:${mapped}:${orderKey}`;
     if (seenLb.has(key)) continue;
     seenLb.add(key);
@@ -1220,7 +1429,7 @@ export function migrateDocument(raw: PuzzleDocument): PuzzleDocument {
       orientation: e.orientation,
       lineIndex: e.lineIndex,
       bubbleId: mapped,
-      ...(e.order ? { order: [...e.order] } : {}),
+      ...(keepOrder ? { order: keepOrder } : {}),
       certainty: e.certainty ?? 'assumption',
     });
   }
@@ -1243,7 +1452,7 @@ export function migrateDocument(raw: PuzzleDocument): PuzzleDocument {
   return {
     ...raw,
     schemaVersion: 2,
-    bubbles,
+    bubbles: sortedBubbles,
     lineBubbles: { H: nextLineBubblesH, V: nextLineBubblesV },
     lineBubbleOrders: { H: finalOrdersH, V: finalOrdersV },
     ...(raw.lineBubbleCertainty ? { lineBubbleCertainty: { H: nextCertH, V: nextCertV } } : {}),

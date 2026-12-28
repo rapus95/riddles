@@ -1490,7 +1490,7 @@ textarea:focus {
 
 .tray-tabs {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
 }
 
@@ -1604,14 +1604,13 @@ textarea:focus {
 .candidate-list {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  max-height: 220px;
-  overflow-y: auto;
+  gap: 6px;
   padding-right: 2px;
 }
 
 .candidate-item {
   width: 100%;
+  flex: 0 0 auto;
   text-align: left;
   padding: 7px 9px;
   border-radius: 8px;
@@ -3018,10 +3017,11 @@ textarea:focus {
   font-weight: 900;
 }
 
-/* Split Word Candidates */
+/* Split Word Candidates — flex-shrink: 0 prevents squishing inside flex column */
 .candidate-split {
   display: flex;
   align-items: stretch;
+  flex: 0 0 auto;
   gap: 0;
   border-radius: 9px;
   overflow: hidden;
@@ -3326,6 +3326,297 @@ textarea:focus {
   .lm-cell {
     min-width: 38px;
   }
+}
+
+/* Global Orientation Bar (outside all 4 phases) */
+.global-orient-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.global-orient-btn {
+  flex: 1 1 140px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 40px;
+  padding: 7px 12px;
+  border-radius: 9px;
+  border: 1.5px solid var(--border);
+  background: var(--surface-3);
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 0.86rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+
+.global-orient-btn:hover {
+  color: var(--text);
+  border-color: #64748b;
+}
+
+.global-orient-btn.is-h.is-active {
+  background: var(--h-bg);
+  border-color: var(--h-color);
+  color: #e0f2fe;
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.35);
+}
+
+.global-orient-btn.is-v.is-active {
+  background: var(--v-bg);
+  border-color: var(--v-color);
+  color: #fef3c7;
+  box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.35);
+}
+
+.global-orient-note {
+  font-size: 0.74rem;
+  color: var(--muted);
+  padding: 0 4px;
+}
+
+/* Permutation toggle, strip & chips */
+.split-perm-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  padding: 0 6px;
+  border: none;
+  border-left: 1px solid rgba(148, 163, 184, 0.28);
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.split-perm-toggle:hover,
+.split-perm-toggle.is-open {
+  background: rgba(56, 189, 248, 0.16);
+  color: #e0f2fe;
+}
+
+.split-bubble-chip.is-partial {
+  border-style: dashed;
+}
+
+.perm-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(71, 85, 105, 0.55);
+  background: rgba(15, 23, 42, 0.55);
+}
+
+.perm-block-head {
+  font-size: 0.7rem;
+  color: var(--muted);
+}
+
+.perm-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.perm-chip {
+  display: inline-flex;
+  align-items: stretch;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+.perm-chip.is-active {
+  border-color: var(--accent);
+  background: rgba(245, 158, 11, 0.18);
+  color: #fef3c7;
+}
+
+.perm-chip.is-impossible {
+  opacity: 0.4;
+}
+
+.perm-chip.is-soft {
+  border-color: rgba(248, 113, 113, 0.55);
+}
+
+.perm-chip.is-naked-single {
+  border-color: #34d399;
+  box-shadow: 0 0 0 1px rgba(52, 211, 153, 0.5);
+}
+
+.perm-chip.is-excluded .perm-label {
+  text-decoration: line-through;
+}
+
+.perm-chip.is-excl-fact {
+  opacity: 0.55;
+  background: rgba(15, 23, 42, 0.8);
+  color: var(--muted);
+}
+
+.perm-chip.is-excl-assumption {
+  opacity: 0.78;
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(248, 113, 113, 0.55);
+  color: #fca5a5;
+}
+
+.perm-chip.is-excl-backtracking {
+  opacity: 0.78;
+  background: rgba(168, 85, 247, 0.18);
+  border-color: rgba(192, 132, 252, 0.6);
+  color: #e9d5ff;
+}
+
+.perm-main-btn,
+.perm-excl-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 30px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  cursor: pointer;
+}
+
+.perm-main-btn {
+  padding: 3px 8px;
+}
+
+.perm-main-btn:disabled {
+  cursor: default;
+}
+
+.perm-excl-btn {
+  min-width: 26px;
+  padding: 0 5px;
+  border-left: 1px solid rgba(148, 163, 184, 0.25);
+  color: var(--muted);
+}
+
+.perm-excl-btn:hover {
+  background: rgba(239, 68, 68, 0.24);
+  color: #fecaca;
+}
+
+/* Draggable Logic Matrix Column Headers & Perm Drawer */
+.pill-btn.is-mode-perms.is-active {
+  background: rgba(56, 189, 248, 0.22);
+  border-color: var(--h-color);
+  color: #e0f2fe;
+}
+
+.lm-drag-header {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 4px 7px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface-3);
+  color: var(--text);
+  font-size: 0.74rem;
+  font-weight: 800;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+.lm-drag-header.is-h {
+  border-color: var(--h-border);
+  background: var(--h-bg);
+  color: #e0f2fe;
+}
+
+.lm-drag-header.is-v {
+  border-color: var(--v-border);
+  background: var(--v-bg);
+  color: #fef3c7;
+}
+
+.lm-drag-header:active {
+  cursor: grabbing;
+}
+
+.lm-cell.is-partial {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.5);
+  color: #bae6fd;
+  font-size: 0.72rem;
+}
+
+.lm-cell.is-perm-selected {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.lm-perm-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 9px;
+  border: 1px solid var(--h-border);
+  background: rgba(15, 23, 42, 0.85);
+}
+
+.lm-perm-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.78rem;
+}
+
+/* Crosses Toggle Flip-Preview Counts */
+.toggle-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.tc-counts {
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+  font-weight: 600;
+  opacity: 0.88;
+}
+
+.tc-h {
+  color: var(--h-color);
+}
+
+.tc-v {
+  color: var(--v-color);
+}
+
+.toggle-chip.is-zero-flip {
+  opacity: 0.42;
 }
 
 /* Toast Notice */

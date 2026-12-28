@@ -365,7 +365,7 @@ export function renderGridCanvas(
     return rowHead + cellsHtml;
   }).join('');
 
-  container.innerHTML = `<div class="puzzle-grid-scroll">
+  container.innerHTML = `<div class="puzzle-grid-scroll" data-scroll-key="grid-scroll">
     <div class="puzzle-grid ${options.mode === 'setup' ? 'is-setup-mode' : 'is-placement-mode'}" style="grid-template-columns: ${colTemplate};">
       <div class="grid-corner">${rows}×${cols}</div>
       ${colHeadersHtml}

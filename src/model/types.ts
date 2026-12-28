@@ -99,12 +99,31 @@ export type BubbleMultisetLineEval = {
   readonly severity: ConflictSeverity;
 };
 
+export type BubblePermutationStatus = {
+  readonly order: readonly number[];
+  readonly conflicts: readonly ConflictItem[];
+  readonly severity: ConflictSeverity;
+  readonly exclusion: LineBubbleExclusion | null;
+  readonly isExplicitOrderExcluded: boolean;
+  readonly isOpen: boolean;
+};
+
 export type LineBubbleCandidateStatus = {
   readonly bubble: CombinatoricsBubble;
   readonly eval: BubbleMultisetLineEval;
   readonly isAssigned: boolean;
   readonly exclusion: LineBubbleExclusion | null;
+  readonly permutations: readonly BubblePermutationStatus[];
+  readonly openOrderCount: number;
+  readonly viableOrderCount: number;
+  readonly isEffectivelyExcluded: boolean;
+  readonly effectiveExclusionCertainty: ClaimCertainty | null;
   readonly isOpen: boolean;
+};
+
+export type OrientationCounts = {
+  readonly h: number;
+  readonly v: number;
 };
 
 export type LineWorldlineSummary = {

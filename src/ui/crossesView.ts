@@ -3,6 +3,11 @@ import {
   buildAnchorClusters,
   hasAnyPossibleAlignment,
 } from '../model/clusters.ts';
+import {
+  matchesCrossToggles,
+  previewToggleLengthCounts,
+  previewToggleLetterCounts,
+} from '../model/crossFilters.ts';
 import type { AnchorCluster, Orientation, WordEntry } from '../model/types.ts';
 import type { StoreState } from '../store/puzzleStore.ts';
 import { bindPointerDrag, shouldSuppressClick, type DragPayload, type DragTargetState } from './drag.ts';
@@ -72,21 +77,6 @@ function renderMiniClusterGrid(
   }
 
   return `<div class="mini-grid" style="grid-template-columns: repeat(${cols}, 24px);">${gridCellsHtml.join('')}</div>`;
-}
-
-function matchesCrossToggles(
-  word: WordEntry,
-  letters: readonly string[],
-  lengths: readonly number[],
-): boolean {
-  if (lengths.length > 0 && !lengths.includes(word.length)) return false;
-  if (letters.length > 0) {
-    const upper = word.text.toUpperCase();
-    for (const ch of letters) {
-      if (!upper.includes(ch)) return false;
-    }
-  }
-  return true;
 }
 
 export function renderCrossesView(
@@ -221,10 +211,20 @@ export function renderCrossesView(
         <span class="muted small">Längen:</span>
         <div class="toggle-chips">
           ${allLengths
-            .map(
-              (len) =>
-                `<button type="button" class="toggle-chip ${lenSet.has(len) ? 'is-on' : ''}" data-toggle-len="${len}">${len}er</button>`,
-            )
+            .map((len) => {
+              const isOn = lenSet.has(len);
+              const counts = previewToggleLengthCounts(
+                doc.setup.words,
+                crossToggleLetters,
+                crossToggleLengths,
+                len,
+              );
+              const zeroCls = !isOn && counts.h === 0 && counts.v === 0 ? 'is-zero-flip' : '';
+              return `<button type="button" class="toggle-chip ${isOn ? 'is-on' : ''} ${zeroCls}" data-toggle-len="${len}" title="Nach Umschalten: ${counts.h} H / ${counts.v} V Wörter">
+                <span class="tc-char">${len}er</span>
+                <span class="tc-counts"><span class="tc-h">${counts.h}</span>/<span class="tc-v">${counts.v}</span></span>
+              </button>`;
+            })
             .join('')}
         </div>
       </div>
@@ -233,10 +233,20 @@ export function renderCrossesView(
         <span class="muted small">Zeichen:</span>
         <div class="toggle-chips">
           ${allLetters
-            .map(
-              (ch) =>
-                `<button type="button" class="toggle-chip toggle-letter ${hlSet.has(ch) ? 'is-on' : ''}" data-toggle-letter="${esc(ch)}">${esc(ch)}</button>`,
-            )
+            .map((ch) => {
+              const isOn = hlSet.has(ch);
+              const counts = previewToggleLetterCounts(
+                doc.setup.words,
+                crossToggleLetters,
+                crossToggleLengths,
+                ch,
+              );
+              const zeroCls = !isOn && counts.h === 0 && counts.v === 0 ? 'is-zero-flip' : '';
+              return `<button type="button" class="toggle-chip toggle-letter ${isOn ? 'is-on' : ''} ${zeroCls}" data-toggle-letter="${esc(ch)}" title="Nach Umschalten: ${counts.h} H / ${counts.v} V Wörter">
+                <span class="tc-char">${esc(ch)}</span>
+                <span class="tc-counts"><span class="tc-h">${counts.h}</span>/<span class="tc-v">${counts.v}</span></span>
+              </button>`;
+            })
             .join('')}
         </div>
       </div>

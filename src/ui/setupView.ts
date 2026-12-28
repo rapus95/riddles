@@ -33,7 +33,7 @@ export function renderSetupView(
   state: StoreState,
   cb: SetupViewCallbacks,
 ): void {
-  const { doc, selectedCell, setupToolMode } = state;
+  const { doc, selectedCell, setupToolMode, activeOrientation } = state;
   const checksums = computeSetupChecksums(doc.setup);
   const presets = getAllPresets();
   const hText = formatWordListText(doc.setup.words, 'H');
@@ -136,27 +136,29 @@ export function renderSetupView(
         ${diffsHtml}
       </section>
 
-      <section class="card">
-        <div class="card-head">
-          <h3 class="is-h-title">Horizontal (H)</h3>
-          <span class="badge">${checksums.countH} Wörter</span>
-        </div>
-        <textarea id="setup-words-h" class="code-editor word-editor" placeholder="ARNO - BAHR - DAME …">${esc(hText)}</textarea>
-        <div class="btn-row-end">
-          <button type="button" class="btn btn-secondary btn-sm" id="setup-apply-h">H übernehmen</button>
-        </div>
-      </section>
-
-      <section class="card">
-        <div class="card-head">
-          <h3 class="is-v-title">Vertikal (V)</h3>
-          <span class="badge">${checksums.countV} Wörter</span>
-        </div>
-        <textarea id="setup-words-v" class="code-editor word-editor" placeholder="ALS - ATEM - DAHEIM …">${esc(vText)}</textarea>
-        <div class="btn-row-end">
-          <button type="button" class="btn btn-secondary btn-sm" id="setup-apply-v">V übernehmen</button>
-        </div>
-      </section>
+      ${
+        activeOrientation === 'H'
+          ? `<section class="card">
+               <div class="card-head">
+                 <h3 class="is-h-title">Horizontal (H)</h3>
+                 <span class="badge">${checksums.countH} Wörter</span>
+               </div>
+               <textarea id="setup-words-h" class="code-editor word-editor" placeholder="ARNO - BAHR - DAME …">${esc(hText)}</textarea>
+               <div class="btn-row-end">
+                 <button type="button" class="btn btn-secondary btn-sm" id="setup-apply-h">H übernehmen</button>
+               </div>
+             </section>`
+          : `<section class="card">
+               <div class="card-head">
+                 <h3 class="is-v-title">Vertikal (V)</h3>
+                 <span class="badge">${checksums.countV} Wörter</span>
+               </div>
+               <textarea id="setup-words-v" class="code-editor word-editor" placeholder="ALS - ATEM - DAHEIM …">${esc(vText)}</textarea>
+               <div class="btn-row-end">
+                 <button type="button" class="btn btn-secondary btn-sm" id="setup-apply-v">V übernehmen</button>
+               </div>
+             </section>`
+      }
 
       <button type="button" class="btn btn-accent btn-lg" id="setup-next-btn">
         Weiter zu 2. Bubbles →

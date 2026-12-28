@@ -29,19 +29,24 @@ import {
   removeWordLink,
   restoreBranch,
   serializeDocument,
-  setBubblesOrientation,
+  setActiveOrientation,
   setCellCharPos,
   setClaimMode,
   setFixedLetter,
+  setMatrixPermTarget,
   setPlacementCertainty,
   setPlacementMatrixMode,
-  setPlacementMatrixOrientation,
+  setPlacementTab,
   setScenarioBubbleCount,
+  setSelectedCell,
+  setStep,
   setVerticalWordLayout,
   toggleCrossLength,
   toggleCrossLetter,
+  toggleExpandedPermBubble,
   toggleHBarrier,
   toggleLineBubbleExclusion,
+  toggleLineBubbleOrderExclusion,
   toggleVBarrier,
   toggleWordPlacementExclusion,
   undo,
@@ -297,13 +302,13 @@ describe('puzzleStore lifecycle', () => {
     expect(s.cellCharPosH).toBe(3);
   });
 
-  it('switches bubblesOrientation independently between H and V', () => {
+  it('switches activeOrientation between H and V', () => {
     let s = createInitialStore(createPreset168());
-    expect(s.bubblesOrientation).toBe('H');
-    s = setBubblesOrientation(s, 'V');
-    expect(s.bubblesOrientation).toBe('V');
-    s = setBubblesOrientation(s, 'H');
-    expect(s.bubblesOrientation).toBe('H');
+    expect(s.activeOrientation).toBe('H');
+    s = setActiveOrientation(s, 'V');
+    expect(s.activeOrientation).toBe('V');
+    s = setActiveOrientation(s, 'H');
+    expect(s.activeOrientation).toBe('H');
   });
 
   it('manages additive line-bubble and word-placement exclusions with undo and branch support', () => {
@@ -351,10 +356,85 @@ describe('puzzleStore lifecycle', () => {
     expect(s.doc.exclusions?.wordPlacements).toHaveLength(1);
 
     // Matrix UI controls
-    s = setPlacementMatrixOrientation(s, 'V');
-    expect(s.placementMatrixOrientation).toBe('V');
-    s = setPlacementMatrixMode(s, 'assign');
-    expect(s.placementMatrixMode).toBe('assign');
+    s = setActiveOrientation(s, 'V');
+    expect(s.activeOrientation).toBe('V');
+    s = setPlacementMatrixMode(s, 'perms');
+    expect(s.placementMatrixMode).toBe('perms');
+    s = toggleExpandedPermBubble(s, b1);
+    expect(s.expandedPermBubbleId).toBe(b1);
+    s = setMatrixPermTarget(s, { orientation: 'H', lineIndex: 2, bubbleId: b1 });
+    expect(s.matrixPermTarget).toEqual({ orientation: 'H', lineIndex: 2, bubbleId: b1 });
+  });
+
+  it('keeps doc.bubbles canonically descending sorted and preserves per-order exclusions', () => {
+    let s = createInitialStore(createPreset168());
+    s = createBubble(s, 'H', [5, 5, 4]);
+    const b554 = s.activeBubbleId!;
+    s = createBubble(s, 'H', [6, 4, 4]);
+    s = createBubble(s, 'H', [7, 7]);
+    expect(s.doc.bubbles.map((b) => b.slots)).toEqual([
+      [7, 7],
+      [6, 4, 4],
+      [5, 5, 4],
+    ]);
+
+    // Exclude [5,5,4] only -> assignLineBubble picks next open [5,4,5]
+    s = setClaimMode(s, 'fact');
+    s = toggleLineBubbleOrderExclusion(s, 'H', 2, b554, [5, 5, 4]);
+    expect(s.doc.exclusions?.lineBubbles).toEqual([
+      { orientation: 'H', lineIndex: 2, bubbleId: b554, order: [5, 5, 4], certainty: 'fact' },
+    ]);
+    s = assignLineBubble(s, 'H', 2, b554);
+    expect(s.doc.lineBubbleOrders?.H[2]).toEqual([5, 4, 5]);
+
+    // Excluding the currently assigned permutation clears that line assignment
+    s = toggleLineBubbleOrderExclusion(s, 'H', 2, b554, [5, 4, 5]);
+    expect(s.doc.lineBubbles.H[2]).toBeUndefined();
+
+    // Excluding the last open order [4,5,5] leaves all 3 excluded; whole toggle restores all
+    s = toggleLineBubbleOrderExclusion(s, 'H', 2, b554, [4, 5, 5]);
+    expect(s.doc.exclusions?.lineBubbles).toHaveLength(3);
+    s = toggleLineBubbleExclusion(s, 'H', 2, b554);
+    expect(s.doc.exclusions?.lineBubbles).toHaveLength(0);
+
+    // Whole exclusion split: excluding whole then toggling [4,5,5] opens [4,5,5] and keeps other 2 excluded
+    s = toggleLineBubbleExclusion(s, 'H', 2, b554);
+    expect(s.doc.exclusions?.lineBubbles).toHaveLength(1);
+    s = toggleLineBubbleOrderExclusion(s, 'H', 2, b554, [4, 5, 5]);
+    expect(s.doc.exclusions?.lineBubbles).toHaveLength(2);
+    expect(s.doc.exclusions?.lineBubbles.some((e) => e.order?.join(',') === '5,5,4')).toBe(true);
+    expect(s.doc.exclusions?.lineBubbles.some((e) => e.order?.join(',') === '5,4,5')).toBe(true);
+    expect(s.doc.exclusions?.lineBubbles.some((e) => e.order?.join(',') === '4,5,5')).toBe(false);
+
+    // JSON round-trip preserves per-order exclusions & canonical sorting
+    const rt = deserializeDocument(serializeDocument(s.doc));
+    expect(rt?.exclusions?.lineBubbles).toHaveLength(2);
+    expect(rt?.bubbles.map((b) => b.slots)).toEqual([
+      [7, 7],
+      [6, 4, 4],
+      [5, 5, 4],
+    ]);
+  });
+
+  it('switches activeOrientation globally without resetting selection, step, tab, or charPos', () => {
+    let s = createInitialStore(createPreset168());
+    s = setStep(s, 'placement');
+    s = setSelectedCell(s, [4, 6]);
+    s = setPlacementTab(s, 'cell');
+    s = setCellCharPos(s, 'H', 2);
+    s = setCellCharPos(s, 'V', 3);
+
+    s = setActiveOrientation(s, 'V');
+    expect(s.activeOrientation).toBe('V');
+    expect(s.step).toBe('placement');
+    expect(s.selectedCell).toEqual([4, 6]);
+    expect(s.placementTab).toBe('cell');
+    expect(s.cellCharPosH).toBe(2);
+    expect(s.cellCharPosV).toBe(3);
+
+    s = setActiveOrientation(s, 'H');
+    expect(s.activeOrientation).toBe('H');
+    expect(s.selectedCell).toEqual([4, 6]);
   });
 
   it('losslessly migrates legacy v1 documents with rotated duplicate bubbles to v2', () => {

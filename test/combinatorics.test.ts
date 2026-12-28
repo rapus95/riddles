@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest';
 import {
   bubbleMultisetKey,
   canonicalizeSlots,
+  compareBubbleMultisets,
   computeBubbleMaxOccurrences,
   computeScenarioInvariants,
   evaluateBubbleScenario,
   nextUniquePermutation,
   sameMultiset,
+  sortBubblesCanonical,
   uniquePermutations,
 } from '../src/model/combinatorics.ts';
 import { createPreset168 } from '../src/model/presets.ts';
@@ -133,5 +135,31 @@ describe('bubble combinatorics helpers', () => {
     const p3 = nextUniquePermutation([5, 5, 4], p2, 1);
     expect(p3).toEqual([5, 5, 4]);
     expect(nextUniquePermutation([5, 5, 4], [5, 5, 4], -1)).toEqual([4, 5, 5]);
+  });
+
+  it('sorts bubble multisets canonically descending with empty bubbles last', () => {
+    expect(compareBubbleMultisets([7, 7], [6, 5, 3])).toBeLessThan(0);
+    expect(compareBubbleMultisets([6, 5, 3], [6, 4, 4])).toBeLessThan(0);
+    expect(compareBubbleMultisets([], [4, 4, 4, 2])).toBeGreaterThan(0);
+
+    const unsorted: readonly CombinatoricsBubble[] = [
+      { id: 'b5', orientation: 'H', slots: [4, 4, 4, 2] },
+      { id: 'be', orientation: 'H', slots: [] },
+      { id: 'b3', orientation: 'H', slots: [5, 5, 4] },
+      { id: 'b2', orientation: 'H', slots: [6, 4, 4] },
+      { id: 'b4', orientation: 'H', slots: [6, 5, 3] },
+      { id: 'b1', orientation: 'H', slots: [7, 7] },
+      { id: 'bv', orientation: 'V', slots: [4, 4, 4] },
+    ];
+    const sorted = sortBubblesCanonical(unsorted);
+    expect(sorted.map((b) => b.slots)).toEqual([
+      [7, 7],
+      [6, 5, 3],
+      [6, 4, 4],
+      [5, 5, 4],
+      [4, 4, 4, 2],
+      [],
+      [4, 4, 4],
+    ]);
   });
 });
