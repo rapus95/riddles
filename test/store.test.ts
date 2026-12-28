@@ -12,13 +12,14 @@ import {
   createBubble,
   createBubbleScenario,
   createInitialStore,
+  cycleLineBubbleOrder,
   deleteBubble,
   deleteBubbleScenario,
   deserializeDocument,
   discardBranch,
-  duplicateBubble,
   duplicateBubbleScenario,
   mergeBubbles,
+  migrateDocument,
   movePlacedWord,
   openAlignDialog,
   placeWordWithCluster,
@@ -26,21 +27,23 @@ import {
   removeBubbleSlot,
   removePlacement,
   removeWordLink,
-  reorderBubbleSlot,
   restoreBranch,
-  rotateBubbleSlots,
   serializeDocument,
   setBubblesOrientation,
   setCellCharPos,
   setClaimMode,
   setFixedLetter,
   setPlacementCertainty,
+  setPlacementMatrixMode,
+  setPlacementMatrixOrientation,
   setScenarioBubbleCount,
   setVerticalWordLayout,
   toggleCrossLength,
   toggleCrossLetter,
   toggleHBarrier,
+  toggleLineBubbleExclusion,
   toggleVBarrier,
+  toggleWordPlacementExclusion,
   undo,
 } from '../src/store/puzzleStore.ts';
 
@@ -60,38 +63,49 @@ describe('puzzleStore lifecycle', () => {
     expect(s.doc.setup.fixedLetters['0,0']).toBe('Z');
   });
 
-  it('supports incremental bubble building, reorder, rotate, duplicate, slot removal and delete', () => {
+  it('treats bubbles as canonical unordered multisets, deduplicates, and isolates per-line orders', () => {
     let s = createInitialStore(createPreset168());
-    s = createBubble(s, 'H', [5]);
+    s = createBubble(s, 'H', [4, 5]);
     const id = s.activeBubbleId!;
     expect(id).toBeTruthy();
+    expect(s.doc.bubbles.find((b) => b.id === id)?.slots).toEqual([5, 4]);
 
-    s = appendBubbleSlot(s, id, 4);
-    s = appendBubbleSlot(s, id, 3);
-    expect(s.doc.bubbles.find((b) => b.id === id)?.slots).toEqual([5, 4, 3]);
+    s = appendBubbleSlot(s, id, 5);
+    expect(s.doc.bubbles.find((b) => b.id === id)?.slots).toEqual([5, 5, 4]);
 
-    s = reorderBubbleSlot(s, id, 0, 2);
-    expect(s.doc.bubbles.find((b) => b.id === id)?.slots).toEqual([4, 3, 5]);
+    // Creating the same multiset in another order selects existing bubble instead of duplicating
+    const beforeLen = s.doc.bubbles.length;
+    s = createBubble(s, 'H', [4, 5, 5]);
+    expect(s.doc.bubbles.length).toBe(beforeLen);
+    expect(s.activeBubbleId).toBe(id);
 
-    s = rotateBubbleSlots(s, id, 1);
-    expect(s.doc.bubbles.find((b) => b.id === id)?.slots).toEqual([5, 4, 3]);
+    // Assign same bubble to Row 0 (auto bestOrder [4,5,5]) and Row 1
+    s = assignLineBubble(s, 'H', 0, id);
+    s = assignLineBubble(s, 'H', 1, id);
+    expect(s.doc.lineBubbleOrders?.H[0]).toEqual([4, 5, 5]);
+    const row1Initial = s.doc.lineBubbleOrders?.H[1];
+    expect(row1Initial).toEqual([5, 5, 4]);
 
-    s = duplicateBubble(s, id);
-    expect(s.doc.bubbles.length).toBe(2);
+    // Rotate ONLY Row 1 -> Row 0 and bubble multiset remain untouched!
+    s = cycleLineBubbleOrder(s, 'H', 1, 1);
+    expect(s.doc.lineBubbleOrders?.H[1]).toEqual([5, 4, 5]);
+    expect(s.doc.lineBubbleOrders?.H[0]).toEqual([4, 5, 5]);
+    expect(s.doc.bubbles.find((b) => b.id === id)?.slots).toEqual([5, 5, 4]);
 
     s = removeBubbleSlot(s, id, 1);
-    expect(s.doc.bubbles.find((b) => b.id === id)?.slots).toEqual([5, 3]);
-
-    s = assignLineBubble(s, 'H', 0, id);
-    expect(s.doc.lineBubbles.H[0]).toBe(id);
+    expect(s.doc.bubbles.find((b) => b.id === id)?.slots).toEqual([5, 4]);
+    expect(s.doc.lineBubbleOrders?.H[0]).toBeUndefined();
 
     s = clearLineBubble(s, 'H', 0);
     expect(s.doc.lineBubbles.H[0]).toBeUndefined();
 
     s = assignLineBubble(s, 'H', 0, id);
+    s = toggleLineBubbleExclusion(s, 'H', 2, id);
     s = deleteBubble(s, id);
     expect(s.doc.bubbles.find((b) => b.id === id)).toBeUndefined();
     expect(s.doc.lineBubbles.H[0]).toBeUndefined();
+    expect(s.doc.lineBubbleOrders?.H[0]).toBeUndefined();
+    expect(s.doc.exclusions?.lineBubbles).toEqual([]);
   });
 
   it('places, moves and removes anchored word clusters atomically', () => {
@@ -152,10 +166,10 @@ describe('puzzleStore lifecycle', () => {
     const unchangedSelf = mergeBubbles(s, srcId, srcId);
     expect(unchangedSelf.doc.bubbles.length).toBe(3);
 
-    // Valid dual-composed merge: [4] + [5, 5] -> [4, 5, 5]
+    // Valid dual-composed merge: [4] + [5, 5] -> canonical [5, 5, 4]
     s = mergeBubbles(s, srcId, targetId);
     expect(s.doc.bubbles.find((b) => b.id === srcId)).toBeUndefined();
-    expect(s.doc.bubbles.find((b) => b.id === targetId)?.slots).toEqual([4, 5, 5]);
+    expect(s.doc.bubbles.find((b) => b.id === targetId)?.slots).toEqual([5, 5, 4]);
     expect(s.doc.lineBubbles.H[0]).toBe(targetId);
     expect(s.activeBubbleId).toBe(targetId);
 
@@ -290,5 +304,97 @@ describe('puzzleStore lifecycle', () => {
     expect(s.bubblesOrientation).toBe('V');
     s = setBubblesOrientation(s, 'H');
     expect(s.bubblesOrientation).toBe('H');
+  });
+
+  it('manages additive line-bubble and word-placement exclusions with undo and branch support', () => {
+    let s = createInitialStore(createPreset168());
+    s = createBubble(s, 'H', [5, 5, 4]);
+    const b1 = s.activeBubbleId!;
+    s = createBubble(s, 'H', [6, 4, 4]);
+    const b2 = s.activeBubbleId!;
+
+    s = setClaimMode(s, 'fact');
+    s = toggleLineBubbleExclusion(s, 'H', 0, b1);
+    s = setClaimMode(s, 'assumption');
+    s = toggleLineBubbleExclusion(s, 'H', 0, b2);
+    expect(s.doc.exclusions?.lineBubbles).toHaveLength(2);
+
+    // Toggling existing exclusion restores it
+    s = toggleLineBubbleExclusion(s, 'H', 0, b1);
+    expect(s.doc.exclusions?.lineBubbles).toHaveLength(1);
+
+    // Assigning an excluded bubble removes its exclusion
+    s = assignLineBubble(s, 'H', 0, b2);
+    expect(s.doc.lineBubbles.H[0]).toBe(b2);
+    expect(s.doc.exclusions?.lineBubbles).toHaveLength(0);
+
+    // Excluding an assigned bubble clears its assignment
+    s = toggleLineBubbleExclusion(s, 'H', 0, b2);
+    expect(s.doc.lineBubbles.H[0]).toBeUndefined();
+    expect(s.doc.exclusions?.lineBubbles).toHaveLength(1);
+
+    // Branch + word exclusions
+    s = createBranch(s, 'Vor Ausschluss');
+    s = toggleWordPlacementExclusion(s, 'H:ARNO', 0, 0);
+    expect(s.doc.exclusions?.wordPlacements).toHaveLength(1);
+    s = restoreBranch(s);
+    expect(s.doc.exclusions?.wordPlacements).toHaveLength(0);
+
+    // Placing a word clears its exclusion; excluding a placed word removes placement
+    s = toggleWordPlacementExclusion(s, 'H:BAHR', 9, 0);
+    expect(s.doc.exclusions?.wordPlacements).toHaveLength(1);
+    s = placeWordWithCluster(s, 'H:BAHR', 9, 0);
+    expect(s.doc.placements.some((p) => p.wordId === 'H:BAHR')).toBe(true);
+    expect(s.doc.exclusions?.wordPlacements).toHaveLength(0);
+    s = toggleWordPlacementExclusion(s, 'H:BAHR', 9, 0);
+    expect(s.doc.placements.some((p) => p.wordId === 'H:BAHR')).toBe(false);
+    expect(s.doc.exclusions?.wordPlacements).toHaveLength(1);
+
+    // Matrix UI controls
+    s = setPlacementMatrixOrientation(s, 'V');
+    expect(s.placementMatrixOrientation).toBe('V');
+    s = setPlacementMatrixMode(s, 'assign');
+    expect(s.placementMatrixMode).toBe('assign');
+  });
+
+  it('losslessly migrates legacy v1 documents with rotated duplicate bubbles to v2', () => {
+    const legacy = {
+      setup: createPreset168(),
+      bubbles: [
+        { id: 'b1', orientation: 'H', slots: [5, 5, 4] },
+        { id: 'b2', orientation: 'H', slots: [4, 5, 5] },
+        { id: 'b3', orientation: 'H', slots: [5, 4, 5] },
+      ],
+      links: [{ id: 'l1', hWordId: 'H:BAHR', vWordId: 'V:EBEN', hIndex: 0, vIndex: 1, certainty: 'fact' }],
+      lineBubbles: { H: { 0: 'b2', 1: 'b1', 2: 'b3' }, V: {} },
+      lineBubbleCertainty: { H: { 0: 'fact', 1: 'assumption', 2: 'backtracking' }, V: {} },
+      bubbleScenarios: [
+        { id: 's1', name: 'Option A', orientation: 'H', counts: { b1: 5, b2: 2, b3: 2 } },
+      ],
+      placements: [{ wordId: 'H:BAHR', row: 9, col: 0, certainty: 'fact' }],
+    };
+
+    const migrated = deserializeDocument(JSON.stringify(legacy));
+    expect(migrated).not.toBeNull();
+    expect(migrated!.schemaVersion).toBe(2);
+    expect(migrated!.bubbles).toEqual([{ id: 'b1', orientation: 'H', slots: [5, 5, 4] }]);
+    expect(migrated!.lineBubbles.H).toEqual({ 0: 'b1', 1: 'b1', 2: 'b1' });
+    expect(migrated!.lineBubbleOrders?.H).toEqual({
+      0: [4, 5, 5],
+      1: [5, 5, 4],
+      2: [5, 4, 5],
+    });
+    expect(migrated!.lineBubbleCertainty?.H).toEqual({
+      0: 'fact',
+      1: 'assumption',
+      2: 'backtracking',
+    });
+    expect(migrated!.bubbleScenarios?.[0]?.counts).toEqual({ b1: 9 });
+    expect(migrated!.placements).toEqual([{ wordId: 'H:BAHR', row: 9, col: 0, certainty: 'fact' }]);
+    expect(migrated!.links).toHaveLength(1);
+    expect(migrated!.exclusions).toEqual({ lineBubbles: [], wordPlacements: [] });
+
+    // Strictly idempotent
+    expect(migrateDocument(migrated!)).toEqual(migrated);
   });
 });

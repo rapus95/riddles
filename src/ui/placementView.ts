@@ -1,20 +1,25 @@
 import { buildAnchorClusters, makeWordLinkId } from '../model/clusters.ts';
+import { uniquePermutations } from '../model/combinatorics.ts';
 import {
-  evaluateBubbleOnLine,
+  evaluateBubbleMultisetOnLine,
   evaluateGridState,
   evaluatePlacementCandidate,
   getCellSlotOptions,
 } from '../model/conflicts.ts';
+import { summarizeLineWorldlines } from '../model/exclusions.ts';
 import { filterWords } from '../model/parser.ts';
 import type {
   ClaimCertainty,
-  CombinatoricsBubble,
   Orientation,
   PlacementCandidate,
   WordEntry,
   WordFilter,
 } from '../model/types.ts';
-import type { PlacementDrawerTab, StoreState } from '../store/puzzleStore.ts';
+import type {
+  PlacementDrawerTab,
+  PlacementMatrixMode,
+  StoreState,
+} from '../store/puzzleStore.ts';
 import { bindPointerDrag } from './drag.ts';
 import { esc } from './esc.ts';
 import { renderGridCanvas } from './gridCanvas.ts';
@@ -26,7 +31,11 @@ export type PlacementViewCallbacks = {
   readonly onSetCharPos: (orientation: Orientation, charPos: number | null) => void;
   readonly onAssignLineBubble: (orientation: Orientation, lineIndex: number, bubbleId: string) => void;
   readonly onClearLineBubble: (orientation: Orientation, lineIndex: number) => void;
-  readonly onRotateBubble: (bubbleId: string) => void;
+  readonly onCycleLineBubbleOrder: (orientation: Orientation, lineIndex: number) => void;
+  readonly onToggleLineBubbleExclusion: (orientation: Orientation, lineIndex: number, bubbleId: string) => void;
+  readonly onToggleWordExclusion: (wordId: string, row: number, col: number) => void;
+  readonly onSetMatrixOrientation: (orientation: Orientation) => void;
+  readonly onSetMatrixMode: (mode: PlacementMatrixMode) => void;
   readonly onPlaceWord: (wordId: string, row: number, col: number) => void;
   readonly onRemovePlacement: (wordId: string, includeCluster: boolean) => void;
   readonly onCyclePlacementCertainty: (wordId: string, next: ClaimCertainty) => void;
@@ -55,31 +64,73 @@ function certaintyLabel(c: ClaimCertainty): string {
 }
 
 function renderBubblePickerForLine(
-  bubbles: readonly CombinatoricsBubble[],
   orientation: Orientation,
   lineIndex: number,
-  currentId: string | undefined,
   state: StoreState,
-): string {
-  const matching = bubbles.filter((b) => b.orientation === orientation);
-  if (matching.length === 0) {
-    return `<span class="muted small">Keine ${orientation}-Bubbles.</span>`;
+): { readonly html: string; readonly meta: string } {
+  const summary = summarizeLineWorldlines(state.doc, orientation, lineIndex);
+  if (summary.candidates.length === 0) {
+    return {
+      html: `<span class="muted small">Keine ${orientation}-Bubbles.</span>`,
+      meta: '',
+    };
   }
-  return matching
-    .map((b) => {
-      const conflicts = evaluateBubbleOnLine(state.doc, b, orientation, lineIndex);
-      const hasHard = conflicts.some((c) => (c.severity ?? 'hard') === 'hard');
-      const isActive = currentId === b.id;
-      const cls = conflicts.length === 0 ? 'is-ok' : hasHard ? 'is-hard-conflict' : 'is-soft-conflict';
-      const title =
-        conflicts.length > 0
-          ? conflicts.map((c) => c.message).join(' · ')
-          : `Konfliktfrei auf ${orientation === 'H' ? 'Z' : 'S'}${lineIndex + 1}`;
-      return `<button type="button" class="inline-bubble-btn ${orientation === 'H' ? 'is-h' : 'is-v'} ${cls} ${isActive ? 'is-active' : ''}" data-assign-line="${orientation}:${lineIndex}:${esc(b.id)}" title="${esc(title)}">
-        ${esc(b.slots.join('+'))}${conflicts.length > 0 ? ' !' : ''}
-      </button>`;
+
+  const excludedCount = summary.candidates.filter((c) => c.exclusion !== null).length;
+  const rank = (c: (typeof summary.candidates)[number]): number => {
+    if (c.isAssigned) return 0;
+    if (c.isOpen) return c.eval.severity === 'soft' ? 2 : 1;
+    if (c.exclusion && c.eval.severity !== 'hard') {
+      return c.exclusion.certainty === 'fact' ? 4 : 3;
+    }
+    return 5;
+  };
+  const sorted = [...summary.candidates].sort((a, b) => rank(a) - rank(b));
+
+  const html = sorted
+    .map((cand) => {
+      const b = cand.bubble;
+      const isExcluded = cand.exclusion !== null;
+      const isNaked = summary.nakedSingleBubbleId === b.id;
+      const displaySlots =
+        cand.isAssigned && summary.assignedOrder ? summary.assignedOrder : b.slots;
+      const canCycle = cand.isAssigned && uniquePermutations(b.slots).length > 1;
+      const sevCls =
+        cand.eval.severity === 'hard'
+          ? 'is-hard-conflict'
+          : cand.eval.severity === 'soft'
+            ? 'is-soft-conflict'
+            : 'is-ok';
+      const exclCls = isExcluded ? `is-excluded is-excl-${cand.exclusion!.certainty}` : '';
+      const titleParts: string[] = [];
+      if (cand.isAssigned) {
+        titleParts.push(`Aktiv in ${orientation === 'H' ? 'Z' : 'S'}${lineIndex + 1} (${displaySlots.join('+')})`);
+      } else if (isExcluded) {
+        titleParts.push(`Ausgeschlossen (${certaintyLabel(cand.exclusion!.certainty)})`);
+      } else if (cand.eval.bestConflicts.length > 0) {
+        titleParts.push(cand.eval.bestConflicts.map((c) => c.message).join(' · '));
+      } else {
+        titleParts.push(`Konfliktfrei (${cand.eval.validOrders.length} mögl. Anordnung${cand.eval.validOrders.length === 1 ? '' : 'en'})`);
+      }
+      if (isNaked) titleParts.push('Naked Single: letzte offene Bubble!');
+
+      return `<div class="split-bubble-chip ${orientation === 'H' ? 'is-h' : 'is-v'} ${sevCls} ${exclCls} ${cand.isAssigned ? 'is-active' : ''} ${isNaked ? 'is-naked-single' : ''}" data-ctx-excl-line-orient="${orientation}" data-ctx-excl-line-idx="${lineIndex}" data-ctx-excl-line-bid="${esc(b.id)}">
+        <button type="button" class="split-main-btn" data-assign-line-orient="${orientation}" data-assign-line-idx="${lineIndex}" data-assign-line-bid="${esc(b.id)}" data-assign-line-active="${cand.isAssigned ? '1' : '0'}" title="${esc(titleParts.join(' · '))}">
+          <span class="split-label">${esc(displaySlots.join('+'))}</span>
+          ${isNaked ? '<span class="naked-badge">1!</span>' : ''}
+          ${!isExcluded && cand.eval.severity !== 'none' ? '<span class="conflict-mark">!</span>' : ''}
+        </button>
+        ${canCycle ? `<button type="button" class="split-rot-btn" data-cycle-line-orient="${orientation}" data-cycle-line-idx="${lineIndex}" title="Reihenfolge nur für ${orientation === 'H' ? 'Z' : 'S'}${lineIndex + 1} rotieren">↻</button>` : ''}
+        <button type="button" class="split-excl-btn" data-excl-line-orient="${orientation}" data-excl-line-idx="${lineIndex}" data-excl-line-bid="${esc(b.id)}" title="${isExcluded ? 'Ausschluss aufheben' : `Für ${orientation === 'H' ? 'Z' : 'S'}${lineIndex + 1} ausschließen (${certaintyLabel(state.claimMode)})`}" aria-label="${isExcluded ? 'Wiederherstellen' : 'Ausschließen'}">${isExcluded ? '↺' : '×'}</button>
+      </div>`;
     })
     .join('');
+
+  const meta =
+    excludedCount > 0 || summary.openCount === 1
+      ? `<span class="worldline-meta ${summary.openCount === 1 ? 'is-naked' : summary.openCount === 0 ? 'is-dead' : ''}">${summary.openCount} offen${excludedCount > 0 ? ` · ${excludedCount} ✕` : ''}</span>`
+      : '';
+  return { html, meta };
 }
 
 function renderCharPosButtons(
@@ -106,15 +157,35 @@ function renderCandidateList(
   placedWordIds: ReadonlySet<string>,
   orientation: Orientation,
   wordMap: ReadonlyMap<string, WordEntry>,
-): string {
+  claimMode: ClaimCertainty,
+): { readonly html: string; readonly meta: string } {
   if (candidates.length === 0) {
-    return `<p class="muted small">Keine passenden Wörter für diese Stelle / Filter.</p>`;
+    return {
+      html: `<p class="muted small">Keine passenden Wörter für diese Stelle / Filter.</p>`,
+      meta: '',
+    };
   }
 
-  return `<div class="candidate-list">
+  const alreadyPlacedHere = candidates.some((c) => c.isAlreadyPlacedHere);
+  const openCandidates = candidates.filter(
+    (c) =>
+      !c.exclusion &&
+      c.severity !== 'hard' &&
+      !(placedWordIds.has(c.word.id) && !c.isAlreadyPlacedHere),
+  );
+  const excludedCount = candidates.filter((c) => c.exclusion !== null && c.exclusion !== undefined).length;
+  const nakedSingleKey =
+    !alreadyPlacedHere && openCandidates.length === 1
+      ? `${openCandidates[0]!.word.id}@${openCandidates[0]!.startRow},${openCandidates[0]!.startCol}`
+      : null;
+
+  const html = `<div class="candidate-list">
     ${candidates
       .map((cand) => {
         const isPlacedElsewhere = placedWordIds.has(cand.word.id) && !cand.isAlreadyPlacedHere;
+        const excl = cand.exclusion ?? null;
+        const isExcluded = excl !== null;
+        const isNaked = nakedSingleKey === `${cand.word.id}@${cand.startRow},${cand.startCol}`;
         const sevCls =
           cand.severity === 'hard'
             ? 'is-hard-conflict'
@@ -125,8 +196,10 @@ function renderCandidateList(
           'candidate-item',
           orientation === 'H' ? 'is-h' : 'is-v',
           sevCls,
+          isExcluded ? `is-excluded is-excl-${excl!.certainty}` : '',
           cand.isAlreadyPlacedHere ? 'is-placed-here' : '',
           isPlacedElsewhere ? 'is-placed-elsewhere' : '',
+          isNaked ? 'is-naked-single' : '',
         ]
           .filter(Boolean)
           .join(' ');
@@ -139,25 +212,159 @@ function renderCandidateList(
             : '';
         const statusBadge = cand.isAlreadyPlacedHere
           ? `<span class="badge badge-ok">× entfernen</span>`
-          : isPlacedElsewhere
-            ? `<span class="badge badge-warn">woanders</span>`
-            : '';
+          : isExcluded
+            ? `<span class="badge badge-excl is-excl-${excl!.certainty}">✕ ${certaintyLabel(excl!.certainty)}</span>`
+            : isNaked
+              ? `<span class="naked-badge">1!</span>`
+              : isPlacedElsewhere
+                ? `<span class="badge badge-warn">woanders</span>`
+                : '';
         const conflictText = cand.conflicts.map((c) => c.message).slice(0, 2).join(' · ');
         const conflictReason = cand.hasConflict
           ? `<div class="candidate-conflict-msg">${esc(conflictText)}</div>`
           : '';
 
-        return `<button type="button" class="${cls}" data-cand-word="${esc(cand.word.id)}" data-cand-row="${cand.startRow}" data-cand-col="${cand.startCol}" data-cand-here="${cand.isAlreadyPlacedHere ? '1' : '0'}" title="${cand.isAlreadyPlacedHere ? 'Antippen zum Entfernen' : esc(conflictText || `${cand.word.text} platzieren`)}">
-          <div class="candidate-top">
-            <strong class="candidate-word">${esc(cand.word.text)}</strong>
-            <span class="candidate-meta">${cand.word.length}${orientation}</span>
-            ${crossBadge}
-            ${statusBadge}
-          </div>
-          ${conflictReason}
-        </button>`;
+        const exclBtn = !cand.isAlreadyPlacedHere
+          ? `<button type="button" class="cand-excl-btn ${isExcluded ? 'is-restore' : ''}" data-exclude-word="${esc(cand.word.id)}" data-exclude-row="${cand.startRow}" data-exclude-col="${cand.startCol}" title="${isExcluded ? 'Ausschluss aufheben' : `Ausschließen (${certaintyLabel(claimMode)})`}" aria-label="${isExcluded ? 'Wiederherstellen' : 'Ausschließen'}">${isExcluded ? '↺' : '×'}</button>`
+          : '';
+
+        return `<div class="candidate-split ${isExcluded ? `is-excl-${excl!.certainty}` : ''} ${isNaked ? 'is-naked-single' : ''}" data-ctx-word="${cand.isAlreadyPlacedHere ? '' : esc(cand.word.id)}" data-ctx-row="${cand.startRow}" data-ctx-col="${cand.startCol}">
+          <button type="button" class="${cls}" data-cand-word="${esc(cand.word.id)}" data-cand-row="${cand.startRow}" data-cand-col="${cand.startCol}" data-cand-here="${cand.isAlreadyPlacedHere ? '1' : '0'}" title="${cand.isAlreadyPlacedHere ? 'Antippen zum Entfernen' : esc(conflictText || `${cand.word.text} platzieren`)}">
+            <div class="candidate-top">
+              <strong class="candidate-word">${esc(cand.word.text)}</strong>
+              <span class="candidate-meta">${cand.word.length}${orientation}</span>
+              ${crossBadge}
+              ${statusBadge}
+            </div>
+            ${conflictReason}
+          </button>
+          ${exclBtn}
+        </div>`;
       })
       .join('')}
+  </div>`;
+
+  const meta =
+    excludedCount > 0 || (!alreadyPlacedHere && openCandidates.length === 1)
+      ? `<span class="worldline-meta ${openCandidates.length === 1 ? 'is-naked' : openCandidates.length === 0 ? 'is-dead' : ''}">${openCandidates.length} offen${excludedCount > 0 ? ` · ${excludedCount} ✕` : ''}</span>`
+      : '';
+  return { html, meta };
+}
+
+function renderLogicMatrix(state: StoreState): string {
+  const { doc, placementMatrixOrientation: orient, placementMatrixMode: mode } = state;
+  const lineCount = orient === 'H' ? doc.setup.rows : doc.setup.cols;
+  const orientBubbles = doc.bubbles.filter((b) => b.orientation === orient);
+  const hCount = doc.bubbles.filter((b) => b.orientation === 'H').length;
+  const vCount = doc.bubbles.filter((b) => b.orientation === 'V').length;
+
+  const toolbarHtml = `<div class="logic-matrix-toolbar">
+    <div class="tool-pills">
+      <button type="button" class="pill-btn pill-sm ${orient === 'H' ? 'is-active' : ''}" data-matrix-orient="H">Horizontal (${hCount})</button>
+      <button type="button" class="pill-btn pill-sm ${orient === 'V' ? 'is-active' : ''}" data-matrix-orient="V">Vertikal (${vCount})</button>
+    </div>
+    <div class="tool-pills">
+      <button type="button" class="pill-btn pill-sm ${mode === 'exclude' ? 'is-active is-mode-excl' : ''}" data-matrix-mode="exclude">✕ Ausschließen</button>
+      <button type="button" class="pill-btn pill-sm ${mode === 'assign' ? 'is-active is-mode-assign' : ''}" data-matrix-mode="assign">✓ Zuweisen</button>
+    </div>
+  </div>`;
+
+  if (orientBubbles.length === 0) {
+    return `<div class="logic-matrix-wrap">
+      ${toolbarHtml}
+      <p class="muted small">Keine ${orient === 'H' ? 'horizontalen' : 'vertikalen'} Bubbles angelegt.</p>
+    </div>`;
+  }
+
+  const rowsHtml = Array.from({ length: lineCount }, (_, idx) => {
+    const summary = summarizeLineWorldlines(doc, orient, idx);
+    const cert = doc.lineBubbleCertainty?.[orient][idx] ?? 'assumption';
+    const cellsHtml = summary.candidates
+      .map((cand) => {
+        const b = cand.bubble;
+        const isAssigned = cand.isAssigned;
+        const isExcluded = cand.exclusion !== null;
+        const isImpossible = cand.eval.severity === 'hard' && !isAssigned && !isExcluded;
+        const isNaked = summary.nakedSingleBubbleId === b.id;
+
+        let symbol = '·';
+        let cls = 'lm-cell';
+        let title = `${orient === 'H' ? 'Z' : 'S'}${idx + 1} × ${b.slots.join('+')}`;
+
+        if (isAssigned) {
+          symbol = '✓';
+          cls += ` is-assigned is-cert-${cert}`;
+          title += ` · zugewiesen (${(summary.assignedOrder ?? b.slots).join('+')})`;
+        } else if (isExcluded) {
+          symbol = '✕';
+          cls += ` is-excluded is-excl-${cand.exclusion!.certainty}`;
+          title += ` · ausgeschlossen (${certaintyLabel(cand.exclusion!.certainty)})`;
+        } else if (isImpossible) {
+          symbol = '—';
+          cls += ' is-impossible';
+          title += ` · strukturell unmöglich`;
+        } else if (isNaked) {
+          symbol = '1!';
+          cls += ' is-open is-naked-single';
+          title += ` · Naked Single (letzte offene Bubble)`;
+        } else {
+          symbol = cand.eval.severity === 'soft' ? '!' : '·';
+          cls += cand.eval.severity === 'soft' ? ' is-open is-soft' : ' is-open';
+          title +=
+            cand.eval.severity === 'soft'
+              ? ' · weicher Konflikt mit Vermutung'
+              : ` · offen (${cand.eval.validOrders.length} Anordnung${cand.eval.validOrders.length === 1 ? '' : 'en'})`;
+        }
+
+        return `<td>
+          <button type="button" class="${cls}" ${isImpossible ? 'disabled' : ''} data-lm-orient="${orient}" data-lm-idx="${idx}" data-lm-bid="${esc(b.id)}" data-lm-assigned="${isAssigned ? '1' : '0'}" title="${esc(title)}" aria-label="${esc(title)}">${symbol}</button>
+        </td>`;
+      })
+      .join('');
+
+    const openCls =
+      summary.assignedBubbleId !== null
+        ? 'is-done'
+        : summary.openCount === 1
+          ? 'is-naked'
+          : summary.openCount === 0
+            ? 'is-dead'
+            : '';
+    const openLabel =
+      summary.assignedBubbleId !== null
+        ? '✓'
+        : summary.openCount === 1
+          ? '1!'
+          : summary.openCount === 0
+            ? '0!'
+            : `${summary.openCount}`;
+
+    return `<tr>
+      <th scope="row" class="lm-sticky-col">
+        <button type="button" class="lm-line-btn" data-lm-select-orient="${orient}" data-lm-select-idx="${idx}" title="${orient === 'H' ? 'Zeile' : 'Spalte'} ${idx + 1} im Gitter öffnen">
+          ${orient === 'H' ? 'Z' : 'S'}${idx + 1}
+        </button>
+      </th>
+      ${cellsHtml}
+      <td class="mono-num lm-open-col ${openCls}">${openLabel}</td>
+    </tr>`;
+  }).join('');
+
+  return `<div class="logic-matrix-wrap">
+    ${toolbarHtml}
+    <p class="muted small lm-legend"><code>—</code> unmöglich · <code>✕</code> ausgeschlossen · <code>✓</code> zugewiesen · <code>1!</code> eindeutig · Rechtsklick schließt immer aus</p>
+    <div class="matrix-scroll">
+      <table class="logic-matrix-table">
+        <thead>
+          <tr>
+            <th class="lm-sticky-col">${orient === 'H' ? 'Z' : 'S'}</th>
+            ${orientBubbles.map((b) => `<th class="mono-num">${esc(b.slots.join('+'))}</th>`).join('')}
+            <th>Offen</th>
+          </tr>
+        </thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+    </div>
   </div>`;
 }
 
@@ -243,10 +450,19 @@ export function renderPlacementView(
          </div>`
       : '';
 
+  const bubblePickerH = selectedCell ? renderBubblePickerForLine('H', selectedCell[0], state) : null;
+  const bubblePickerV = selectedCell ? renderBubblePickerForLine('V', selectedCell[1], state) : null;
+  const candListH = selectedCell
+    ? renderCandidateList(cellH?.candidates ?? [], placedIds, 'H', wordMap, state.claimMode)
+    : null;
+  const candListV = selectedCell
+    ? renderCandidateList(cellV?.candidates ?? [], placedIds, 'V', wordMap, state.claimMode)
+    : null;
+
   const cellTabHtml = !selectedCell
     ? `<div class="empty-hint">
          <p><strong>Tippe auf eine Zelle im Gitter</strong>, um Zeichenstelle, Bubbles und Wort-Kandidaten (inkl. verankerter Kreuze) zu sehen.</p>
-         <p class="muted small">Bereits platzierte Wörter lassen sich durch erneutes Antippen direkt wieder entfernen.</p>
+         <p class="muted small">Mit <strong>×</strong> rechts am Chip (oder Rechtsklick) streichst du Weltlinien im aktuellen Claim-Modus.</p>
        </div>`
     : `<div class="cell-inspector">
          <div class="cell-inspector-head">
@@ -288,21 +504,29 @@ export function renderPlacementView(
          <section class="slot-section is-h">
            <div class="slot-section-head">
              <strong class="is-h-title">Horizontal · Z${selectedCell[0] + 1}${cellCharPosH ? ` · Stelle ${cellCharPosH}` : cellH?.slotLength ? ` · Slot ${cellH.slotLength}er (ab S${(cellH.slotStart ?? 0) + 1})` : ' · frei'}</strong>
-             ${cellH?.bubble ? `<button type="button" class="btn btn-ghost btn-xs" data-clear-line-btn="H:${selectedCell[0]}">Bubble ×</button>` : ''}
+             <div class="slot-head-right">
+               ${bubblePickerH?.meta ?? ''}
+               ${candListH?.meta ?? ''}
+               ${cellH?.bubble ? `<button type="button" class="btn btn-ghost btn-xs" data-clear-line-btn="H:${selectedCell[0]}">Bubble ×</button>` : ''}
+             </div>
            </div>
            ${renderCharPosButtons('H', maxLenH, cellCharPosH)}
-           <div class="inline-bubble-row">${renderBubblePickerForLine(doc.bubbles, 'H', selectedCell[0], doc.lineBubbles.H[selectedCell[0]], state)}</div>
-           ${renderCandidateList(cellH?.candidates ?? [], placedIds, 'H', wordMap)}
+           <div class="inline-bubble-row">${bubblePickerH?.html ?? ''}</div>
+           ${candListH?.html ?? ''}
          </section>
 
          <section class="slot-section is-v">
            <div class="slot-section-head">
              <strong class="is-v-title">Vertikal · S${selectedCell[1] + 1}${cellCharPosV ? ` · Stelle ${cellCharPosV}` : cellV?.slotLength ? ` · Slot ${cellV.slotLength}er (ab Z${(cellV.slotStart ?? 0) + 1})` : ' · frei'}</strong>
-             ${cellV?.bubble ? `<button type="button" class="btn btn-ghost btn-xs" data-clear-line-btn="V:${selectedCell[1]}">Bubble ×</button>` : ''}
+             <div class="slot-head-right">
+               ${bubblePickerV?.meta ?? ''}
+               ${candListV?.meta ?? ''}
+               ${cellV?.bubble ? `<button type="button" class="btn btn-ghost btn-xs" data-clear-line-btn="V:${selectedCell[1]}">Bubble ×</button>` : ''}
+             </div>
            </div>
            ${renderCharPosButtons('V', maxLenV, cellCharPosV)}
-           <div class="inline-bubble-row">${renderBubblePickerForLine(doc.bubbles, 'V', selectedCell[1], doc.lineBubbles.V[selectedCell[1]], state)}</div>
-           ${renderCandidateList(cellV?.candidates ?? [], placedIds, 'V', wordMap)}
+           <div class="inline-bubble-row">${bubblePickerV?.html ?? ''}</div>
+           ${candListV?.html ?? ''}
          </section>
        </div>`;
 
@@ -313,19 +537,23 @@ export function renderPlacementView(
            <button type="button" class="btn btn-secondary btn-sm" id="jump-to-bubbles">Zu 2. Bubbles →</button>
          </div>`
       : `<div class="tray-bubbles-list">
-           <p class="muted small">Ziehe eine Bubble auf eine Zeile (H) bzw. Spalte (V) im Gitter. Grün = konfliktfrei, <strong>rot</strong> = Konflikt.</p>
-           ${doc.bubbles
-             .map((b) => {
-               const target = b.orientation === 'H' ? doc.setup.cols : doc.setup.rows;
-               const sum = b.slots.reduce((a, x) => a + x, 0);
-               return `<div class="tray-bubble-chip ${b.orientation === 'H' ? 'is-h' : 'is-v'}" data-drag-bubble="${esc(b.id)}" data-drag-bubble-orient="${b.orientation}" data-drag-bubble-label="${esc(b.slots.join('+'))}">
-                 <span class="orient-badge ${b.orientation === 'H' ? 'is-h' : 'is-v'}">${b.orientation}</span>
-                 <strong class="mono-num">${esc(b.slots.join(' + '))}</strong>
-                 <span class="muted small">Σ ${sum}/${target}</span>
-                 <button type="button" class="chip-mini-btn push-right" data-rot-tray-bubble="${esc(b.id)}" title="Rotieren">↻</button>
-               </div>`;
-             })
-             .join('')}
+           ${renderLogicMatrix(state)}
+           <div class="drag-bubble-strip">
+             <span class="muted small">Oder Bubble direkt auf Zeile/Spalte ziehen:</span>
+             <div class="tray-bubble-chips-row">
+               ${doc.bubbles
+                 .map((b) => {
+                   const target = b.orientation === 'H' ? doc.setup.cols : doc.setup.rows;
+                   const sum = b.slots.reduce((a, x) => a + x, 0);
+                   return `<div class="tray-bubble-chip ${b.orientation === 'H' ? 'is-h' : 'is-v'}" data-drag-bubble="${esc(b.id)}" data-drag-bubble-orient="${b.orientation}" data-drag-bubble-label="${esc(b.slots.join('+'))}">
+                     <span class="orient-badge ${b.orientation === 'H' ? 'is-h' : 'is-v'}">${b.orientation}</span>
+                     <strong class="mono-num">${esc(b.slots.join('+'))}</strong>
+                     <span class="muted small">${sum}/${target}</span>
+                   </div>`;
+                 })
+                 .join('')}
+             </div>
+           </div>
          </div>`;
 
   const trayWords = filterWords(
@@ -448,7 +676,7 @@ export function renderPlacementView(
       highlightLine: activeHighlightLine,
       onCellClick: cb.onSelectCell,
       onClearLineBubble: cb.onClearLineBubble,
-      onRotateLineBubble: cb.onRotateBubble,
+      onCycleLineBubbleOrder: cb.onCycleLineBubbleOrder,
       onStartWordDrag: (cellEl, wordId, orientation, text, grabOffset) => {
         bindPointerDrag(
           cellEl,
@@ -536,10 +764,46 @@ export function renderPlacementView(
     });
   });
 
-  container.querySelectorAll<HTMLButtonElement>('[data-assign-line]').forEach((btn) => {
+  // Inline Bubble Split-Chips (Zuweisen / Deselektieren / Rotieren pro Linie / Ausschließen)
+  container.querySelectorAll<HTMLButtonElement>('[data-assign-line-bid]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const [orient, idxStr, bId] = (btn.dataset['assignLine'] ?? '').split(':');
-      if (orient && bId) cb.onAssignLineBubble(orient as Orientation, Number(idxStr), bId);
+      const orient = btn.dataset['assignLineOrient'] as Orientation;
+      const idx = Number(btn.dataset['assignLineIdx'] ?? '0');
+      const bId = btn.dataset['assignLineBid']!;
+      const isActive = btn.dataset['assignLineActive'] === '1';
+      if (isActive) cb.onClearLineBubble(orient, idx);
+      else cb.onAssignLineBubble(orient, idx, bId);
+    });
+  });
+
+  container.querySelectorAll<HTMLButtonElement>('[data-cycle-line-bid], [data-cycle-line-idx]').forEach((btn) => {
+    btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const orient = btn.dataset['cycleLineOrient'] as Orientation | undefined;
+      const idxRaw = btn.dataset['cycleLineIdx'];
+      if (orient && idxRaw !== undefined) {
+        cb.onCycleLineBubbleOrder(orient, Number(idxRaw));
+      }
+    });
+  });
+
+  container.querySelectorAll<HTMLButtonElement>('[data-excl-line-bid]').forEach((btn) => {
+    btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const orient = btn.dataset['exclLineOrient'] as Orientation;
+      const idx = Number(btn.dataset['exclLineIdx'] ?? '0');
+      const bId = btn.dataset['exclLineBid']!;
+      cb.onToggleLineBubbleExclusion(orient, idx, bId);
+    });
+  });
+
+  container.querySelectorAll<HTMLElement>('[data-ctx-excl-line-bid]').forEach((chip) => {
+    chip.addEventListener('contextmenu', (ev) => {
+      ev.preventDefault();
+      const orient = chip.dataset['ctxExclLineOrient'] as Orientation;
+      const idx = Number(chip.dataset['ctxExclLineIdx'] ?? '0');
+      const bId = chip.dataset['ctxExclLineBid']!;
+      cb.onToggleLineBubbleExclusion(orient, idx, bId);
     });
   });
 
@@ -550,10 +814,66 @@ export function renderPlacementView(
     });
   });
 
-  container.querySelectorAll<HTMLButtonElement>('[data-rot-tray-bubble]').forEach((btn) => {
+  // Logic Matrix Events
+  container.querySelectorAll<HTMLButtonElement>('[data-matrix-orient]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      cb.onSetMatrixOrientation(btn.dataset['matrixOrient'] as Orientation);
+    });
+  });
+  container.querySelectorAll<HTMLButtonElement>('[data-matrix-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      cb.onSetMatrixMode(btn.dataset['matrixMode'] as PlacementMatrixMode);
+    });
+  });
+  container.querySelectorAll<HTMLButtonElement>('[data-lm-select-idx]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const orient = btn.dataset['lmSelectOrient'] as Orientation;
+      const idx = Number(btn.dataset['lmSelectIdx'] ?? '0');
+      if (orient === 'H') cb.onSelectCell(idx, 0);
+      else cb.onSelectCell(0, idx);
+    });
+  });
+  container.querySelectorAll<HTMLButtonElement>('[data-lm-bid]').forEach((btn) => {
+    const orient = btn.dataset['lmOrient'] as Orientation;
+    const idx = Number(btn.dataset['lmIdx'] ?? '0');
+    const bId = btn.dataset['lmBid']!;
+    const isAssigned = btn.dataset['lmAssigned'] === '1';
+
+    btn.addEventListener('click', () => {
+      if (state.placementMatrixMode === 'assign') {
+        if (isAssigned) cb.onClearLineBubble(orient, idx);
+        else cb.onAssignLineBubble(orient, idx, bId);
+      } else {
+        cb.onToggleLineBubbleExclusion(orient, idx, bId);
+      }
+    });
+    btn.addEventListener('contextmenu', (ev) => {
+      ev.preventDefault();
+      if (!btn.disabled) {
+        cb.onToggleLineBubbleExclusion(orient, idx, bId);
+      }
+    });
+  });
+
+  // Wort-Kandidaten: Tap platziert/entfernt, × / Rechtsklick schließt aus
+  container.querySelectorAll<HTMLButtonElement>('[data-exclude-word]').forEach((btn) => {
     btn.addEventListener('click', (ev) => {
       ev.stopPropagation();
-      cb.onRotateBubble(btn.dataset['rotTrayBubble']!);
+      const wordId = btn.dataset['excludeWord']!;
+      const row = Number(btn.dataset['excludeRow'] ?? '0');
+      const col = Number(btn.dataset['excludeCol'] ?? '0');
+      cb.onToggleWordExclusion(wordId, row, col);
+    });
+  });
+
+  container.querySelectorAll<HTMLElement>('[data-ctx-word]').forEach((rowEl) => {
+    const wordId = rowEl.dataset['ctxWord'];
+    if (!wordId) return;
+    rowEl.addEventListener('contextmenu', (ev) => {
+      ev.preventDefault();
+      const row = Number(rowEl.dataset['ctxRow'] ?? '0');
+      const col = Number(rowEl.dataset['ctxCol'] ?? '0');
+      cb.onToggleWordExclusion(wordId, row, col);
     });
   });
 
@@ -632,7 +952,7 @@ export function renderPlacementView(
           if (payload.kind !== 'bubble') return 'neutral';
           const idx = resolveBubbleDropLine(payload.orientation, target);
           if (idx === null) return 'invalid';
-          return evaluateBubbleOnLine(doc, bubble, payload.orientation, idx).length === 0
+          return evaluateBubbleMultisetOnLine(doc, bubble, payload.orientation, idx).severity !== 'hard'
             ? 'valid'
             : 'invalid';
         },
@@ -642,11 +962,11 @@ export function renderPlacementView(
           if (idx === null) {
             activeHighlightLine = null;
           } else {
-            const conflicts = evaluateBubbleOnLine(doc, bubble, payload.orientation, idx);
+            const evalRes = evaluateBubbleMultisetOnLine(doc, bubble, payload.orientation, idx);
             activeHighlightLine = {
               orientation: payload.orientation,
               index: idx,
-              conflict: conflicts.length > 0,
+              conflict: evalRes.severity !== 'none',
             };
           }
           paintGrid();

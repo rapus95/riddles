@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
   checkVictory,
+  evaluateBubbleMultisetOnLine,
   evaluateBubbleOnLine,
+  evaluateGridState,
   evaluatePlacementCandidate,
   getCellSlotOptions,
 } from '../src/model/conflicts.ts';
+import { summarizeLineWorldlines } from '../src/model/exclusions.ts';
 import {
   createDocumentFromSetup,
   createMiniDemo,
@@ -226,5 +229,93 @@ describe('charPos1Based filter & claim certainty severity', () => {
       lineBubbleCertainty: { H: { 2: 'fact' }, V: {} },
     };
     expect(evaluatePlacementCandidate(hardBubbleDoc, 'H:DARRE', 2, 0).severity).toBe('hard');
+  });
+});
+
+describe('multiset evaluation, per-line orders, and worldline exclusions', () => {
+  it('evaluates all unique permutations of a multiset on a line', () => {
+    const doc = createDocumentFromSetup(createPreset168());
+    const b554: CombinatoricsBubble = { id: 'b554', orientation: 'H', slots: [5, 5, 4] };
+    const b77: CombinatoricsBubble = { id: 'b77', orientation: 'H', slots: [7, 7] };
+
+    const eval554 = evaluateBubbleMultisetOnLine(doc, b554, 'H', 0);
+    expect(eval554.severity).toBe('none');
+    expect(eval554.validOrders).toContainEqual([4, 5, 5]);
+    expect(eval554.bestOrder).toEqual([4, 5, 5]);
+
+    const eval77 = evaluateBubbleMultisetOnLine(doc, b77, 'H', 0);
+    expect(eval77.severity).toBe('hard');
+    expect(eval77.validOrders).toEqual([]);
+  });
+
+  it('keeps per-line bubble orders completely independent for the same bubble', () => {
+    const base = createDocumentFromSetup(createPreset168());
+    const b554: CombinatoricsBubble = { id: 'b554', orientation: 'H', slots: [5, 5, 4] };
+    const doc: PuzzleDocument = {
+      ...base,
+      bubbles: [b554],
+      lineBubbles: { H: { 0: 'b554', 1: 'b554' }, V: {} },
+      lineBubbleOrders: { H: { 0: [4, 5, 5], 1: [5, 5, 4] }, V: {} },
+    };
+
+    expect(evaluateGridState(doc).conflicts).toEqual([]);
+    expect(getCellSlotOptions(doc, 0, 0, 'H').slotLength).toBe(4);
+    expect(getCellSlotOptions(doc, 1, 0, 'H').slotLength).toBe(5);
+  });
+
+  it('computes open worldline counts and naked single without auto-assigning', () => {
+    const base = createDocumentFromSetup(createPreset168());
+    const bubbles: readonly CombinatoricsBubble[] = [
+      { id: 'b77', orientation: 'H', slots: [7, 7] },
+      { id: 'b644', orientation: 'H', slots: [6, 4, 4] },
+      { id: 'b554', orientation: 'H', slots: [5, 5, 4] },
+    ];
+    const doc1: PuzzleDocument = { ...base, bubbles };
+    const s1 = summarizeLineWorldlines(doc1, 'H', 0);
+    expect(s1.openCount).toBe(2);
+    expect(s1.nakedSingleBubbleId).toBeNull();
+
+    const doc2: PuzzleDocument = {
+      ...doc1,
+      exclusions: {
+        lineBubbles: [{ orientation: 'H', lineIndex: 0, bubbleId: 'b644', certainty: 'fact' }],
+        wordPlacements: [],
+      },
+    };
+    const s2 = summarizeLineWorldlines(doc2, 'H', 0);
+    expect(s2.openCount).toBe(1);
+    expect(s2.nakedSingleBubbleId).toBe('b554');
+    expect(s2.assignedBubbleId).toBeNull();
+  });
+
+  it('attaches exclusions to word candidates and sorts open before excluded before hard', () => {
+    const base = createDocumentFromSetup(createPreset168());
+    const b554: CombinatoricsBubble = { id: 'b554', orientation: 'H', slots: [5, 5, 4] };
+    const doc: PuzzleDocument = {
+      ...base,
+      bubbles: [b554],
+      lineBubbles: { H: { 0: 'b554' }, V: {} },
+      lineBubbleOrders: { H: { 0: [4, 5, 5] }, V: {} },
+      exclusions: {
+        lineBubbles: [],
+        wordPlacements: [
+          { wordId: 'H:ARNO', row: 0, col: 0, certainty: 'assumption' },
+          { wordId: 'H:DAME', row: 0, col: 0, certainty: 'fact' },
+        ],
+      },
+    };
+
+    const res = getCellSlotOptions(doc, 0, 0, 'H');
+    const arno = res.candidates.find((c) => c.word.id === 'H:ARNO');
+    const dame = res.candidates.find((c) => c.word.id === 'H:DAME');
+    expect(arno?.exclusion?.certainty).toBe('assumption');
+    expect(dame?.exclusion?.certainty).toBe('fact');
+
+    const arnoIdx = res.candidates.findIndex((c) => c.word.id === 'H:ARNO');
+    const dameIdx = res.candidates.findIndex((c) => c.word.id === 'H:DAME');
+    const firstOpenIdx = res.candidates.findIndex((c) => !c.exclusion && c.severity === 'none');
+    expect(firstOpenIdx).toBe(0);
+    expect(arnoIdx).toBeGreaterThan(firstOpenIdx);
+    expect(dameIdx).toBeGreaterThan(arnoIdx);
   });
 });

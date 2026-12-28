@@ -1,8 +1,10 @@
 import { buildAnchorClusters, getClusterForWord, projectClusterPlacement } from './clusters.ts';
+import { sameMultiset, uniquePermutations } from './combinatorics.ts';
 import { matchesWordPattern } from './parser.ts';
 import {
   cellKey,
   lineKey,
+  type BubbleMultisetLineEval,
   type BubbleSlotRange,
   type CellKey,
   type CellSlotOptionResult,
@@ -17,6 +19,7 @@ import {
   type PuzzleDocument,
   type VictoryStatus,
   type WordEntry,
+  type WordPlacementExclusion,
 } from './types.ts';
 
 function wordMapFromDoc(doc: PuzzleDocument): Map<string, WordEntry> {
@@ -25,16 +28,47 @@ function wordMapFromDoc(doc: PuzzleDocument): Map<string, WordEntry> {
   return map;
 }
 
-export function getBubbleSlots(bubble: CombinatoricsBubble): readonly BubbleSlotRange[] {
-  const slots: BubbleSlotRange[] = [];
+export function getSlotsRanges(slots: readonly number[]): readonly BubbleSlotRange[] {
+  const ranges: BubbleSlotRange[] = [];
   let cursor = 0;
-  for (let i = 0; i < bubble.slots.length; i += 1) {
-    const length = bubble.slots[i] ?? 0;
+  for (let i = 0; i < slots.length; i += 1) {
+    const length = slots[i] ?? 0;
     const end = cursor + length - 1;
-    slots.push({ slotIndex: i, start: cursor, length, end });
+    ranges.push({ slotIndex: i, start: cursor, length, end });
     cursor += length;
   }
-  return slots;
+  return ranges;
+}
+
+export function getBubbleSlots(bubble: CombinatoricsBubble): readonly BubbleSlotRange[] {
+  return getSlotsRanges(bubble.slots);
+}
+
+export function getLineBubbleSlots(
+  doc: PuzzleDocument,
+  orientation: Orientation,
+  lineIndex: number,
+): readonly number[] | null {
+  const bubbleId = doc.lineBubbles[orientation][lineIndex];
+  if (!bubbleId) return null;
+  const bubble = doc.bubbles.find((b) => b.id === bubbleId);
+  if (!bubble) return null;
+  const storedOrder = doc.lineBubbleOrders?.[orientation][lineIndex];
+  if (storedOrder && sameMultiset(storedOrder, bubble.slots)) {
+    return storedOrder;
+  }
+  return bubble.slots;
+}
+
+function findWordExclusionInternal(
+  doc: PuzzleDocument,
+  wordId: string,
+  row: number,
+  col: number,
+): WordPlacementExclusion | null {
+  const list = doc.exclusions?.wordPlacements;
+  if (!list || list.length === 0) return null;
+  return list.find((e) => e.wordId === wordId && e.row === row && e.col === col) ?? null;
 }
 
 function getWordCells(word: WordEntry, row: number, col: number): readonly {
@@ -66,11 +100,14 @@ export function evaluateBubbleOnLine(
   bubble: CombinatoricsBubble,
   orientation: Orientation,
   lineIndex: number,
+  orderSlots?: readonly number[],
 ): readonly ConflictItem[] {
   const conflicts: ConflictItem[] = [];
+  const activeSlots = orderSlots ?? bubble.slots;
   const maxLen = lineLength(doc, orientation);
-  const slots = getBubbleSlots(bubble);
+  const slots = getSlotsRanges(activeSlots);
   const totalLen = slots.reduce((acc, s) => acc + s.length, 0);
+  const patternLabel = activeSlots.join('+');
 
   if (totalLen > maxLen) {
     const cells: CellKey[] = [];
@@ -79,7 +116,7 @@ export function evaluateBubbleOnLine(
     }
     conflicts.push({
       kind: 'bubble_overflow',
-      message: `Bubble ${bubble.slots.join('+')} (Σ ${totalLen}) passt nicht in ${orientation === 'H' ? 'Zeile' : 'Spalte'} ${lineIndex + 1} (Länge ${maxLen})`,
+      message: `Bubble ${patternLabel} (Σ ${totalLen}) passt nicht in ${orientation === 'H' ? 'Zeile' : 'Spalte'} ${lineIndex + 1} (Länge ${maxLen})`,
       cells,
       bubbleId: bubble.id,
       lineIndex,
@@ -95,7 +132,7 @@ export function evaluateBubbleOnLine(
       if (br === lineIndex && bc !== undefined && !slotEnds.has(bc) && bc < totalLen - 1) {
         conflicts.push({
           kind: 'bubble_barrier_conflict',
-          message: `Bubble ${bubble.slots.join('+')} schneidet Grenze in Z${lineIndex + 1} nach S${bc + 1}`,
+          message: `Bubble ${patternLabel} schneidet Grenze in Z${lineIndex + 1} nach S${bc + 1}`,
           cells: [cellKey(lineIndex, bc), cellKey(lineIndex, bc + 1)],
           bubbleId: bubble.id,
           lineIndex,
@@ -109,7 +146,7 @@ export function evaluateBubbleOnLine(
       if (bc === lineIndex && br !== undefined && !slotEnds.has(br) && br < totalLen - 1) {
         conflicts.push({
           kind: 'bubble_barrier_conflict',
-          message: `Bubble ${bubble.slots.join('+')} schneidet Grenze in S${lineIndex + 1} nach Z${br + 1}`,
+          message: `Bubble ${patternLabel} schneidet Grenze in S${lineIndex + 1} nach Z${br + 1}`,
           cells: [cellKey(br, lineIndex), cellKey(br + 1, lineIndex)],
           bubbleId: bubble.id,
           lineIndex,
@@ -134,7 +171,7 @@ export function evaluateBubbleOnLine(
       conflicts.push({
         kind: 'bubble_word_conflict',
         severity: p.certainty === 'fact' ? 'hard' : 'soft',
-        message: `${w.text} (${w.length}er) passt nicht zur Bubble ${bubble.slots.join('+')}`,
+        message: `${w.text} (${w.length}er) passt nicht zur Bubble ${patternLabel}`,
         cells,
         wordId: w.id,
         bubbleId: bubble.id,
@@ -145,6 +182,44 @@ export function evaluateBubbleOnLine(
   }
 
   return conflicts;
+}
+
+export function evaluateBubbleMultisetOnLine(
+  doc: PuzzleDocument,
+  bubble: CombinatoricsBubble,
+  orientation: Orientation,
+  lineIndex: number,
+): BubbleMultisetLineEval {
+  const allOrders = uniquePermutations(bubble.slots);
+  const validOrders: (readonly number[])[] = [];
+  const softOnlyOrders: (readonly number[])[] = [];
+  const conflictsByOrder: (readonly ConflictItem[])[] = [];
+
+  for (const order of allOrders) {
+    const conflicts = evaluateBubbleOnLine(doc, bubble, orientation, lineIndex, order);
+    conflictsByOrder.push(conflicts);
+    if (conflicts.length === 0) {
+      validOrders.push(order);
+    } else if (conflicts.every((c) => (c.severity ?? 'hard') !== 'hard')) {
+      softOnlyOrders.push(order);
+    }
+  }
+
+  const bestOrder = validOrders[0] ?? softOnlyOrders[0] ?? allOrders[0] ?? bubble.slots;
+  const bestIdx = allOrders.indexOf(bestOrder);
+  const bestConflicts = bestIdx >= 0 ? (conflictsByOrder[bestIdx] ?? []) : [];
+  const severity: ConflictSeverity =
+    validOrders.length > 0 ? 'none' : softOnlyOrders.length > 0 ? 'soft' : 'hard';
+
+  return {
+    bubble,
+    validOrders,
+    softOnlyOrders,
+    allOrders,
+    bestOrder,
+    bestConflicts,
+    severity,
+  };
 }
 
 function checkSinglePlacementAgainstContext(
@@ -256,14 +331,15 @@ function checkSinglePlacementAgainstContext(
     }
   }
 
-  // Zugewiesene Zeilen-/Spalten-Bubble prüfen
+  // Zugewiesene Zeilen-/Spalten-Bubble (mit linienspezifischer Permutation) prüfen
   const lineIdx = word.orientation === 'H' ? row : col;
   const assignedBubbleId =
     word.orientation === 'H' ? doc.lineBubbles.H[lineIdx] : doc.lineBubbles.V[lineIdx];
   if (assignedBubbleId) {
     const bubble = doc.bubbles.find((b) => b.id === assignedBubbleId);
-    if (bubble) {
-      const slots = getBubbleSlots(bubble);
+    const activeSlots = getLineBubbleSlots(doc, word.orientation, lineIdx);
+    if (bubble && activeSlots) {
+      const slots = getSlotsRanges(activeSlots);
       const startPos = word.orientation === 'H' ? col : row;
       const matches = slots.some((s) => s.start === startPos && s.length === word.length);
       if (!matches) {
@@ -272,7 +348,7 @@ function checkSinglePlacementAgainstContext(
         conflicts.push({
           kind: 'bubble_slot_mismatch',
           severity: bubbleCertainty === 'fact' ? 'hard' : 'soft',
-          message: `${labelPrefix}${word.text} (${word.length}er) passt nicht in ${word.orientation === 'H' ? 'Z' : 'S'}${lineIdx + 1}-Bubble (${bubble.slots.join('+')})`,
+          message: `${labelPrefix}${word.text} (${word.length}er) passt nicht in ${word.orientation === 'H' ? 'Z' : 'S'}${lineIdx + 1}-Bubble (${activeSlots.join('+')})`,
           cells: inBoundKeys,
           wordId: word.id,
           bubbleId: bubble.id,
@@ -443,14 +519,15 @@ export function evaluateGridState(doc: PuzzleDocument): GridEvaluation {
     }
   };
 
-  // Bubble-Konflikte je Linie
+  // Bubble-Konflikte je Linie (mit linienspezifischer Permutation)
   for (const orientation of ['H', 'V'] as const) {
     const map = doc.lineBubbles[orientation];
     for (const [idxStr, bubbleId] of Object.entries(map)) {
       const idx = Number(idxStr);
       const bubble = doc.bubbles.find((b) => b.id === bubbleId);
       if (!bubble) continue;
-      for (const c of evaluateBubbleOnLine(doc, bubble, orientation, idx)) {
+      const orderSlots = getLineBubbleSlots(doc, orientation, idx) ?? bubble.slots;
+      for (const c of evaluateBubbleOnLine(doc, bubble, orientation, idx, orderSlots)) {
         recordConflict(c);
       }
     }
@@ -632,13 +709,14 @@ export function getCellSlotOptions(
   const bubbleId =
     orientation === 'H' ? doc.lineBubbles.H[lineIndex] : doc.lineBubbles.V[lineIndex];
   const bubble = bubbleId ? (doc.bubbles.find((b) => b.id === bubbleId) ?? null) : null;
+  const activeSlots = bubble ? getLineBubbleSlots(doc, orientation, lineIndex) : null;
 
   let slotLength: number | null = null;
   let slotStart: number | null = null;
   let slotIndex: number | null = null;
 
-  if (bubble && charPos1Based === null) {
-    const slot = getBubbleSlots(bubble).find((s) => pos >= s.start && pos <= s.end) ?? null;
+  if (activeSlots && charPos1Based === null) {
+    const slot = getSlotsRanges(activeSlots).find((s) => pos >= s.start && pos <= s.end) ?? null;
     if (slot) {
       slotLength = slot.length;
       slotStart = slot.start;
@@ -671,15 +749,23 @@ export function getCellSlotOptions(
           ? col - (charPos1Based - 1)
           : (slotStart ?? col)
         : col;
-    return evaluatePlacementCandidate(doc, w.id, startRow, startCol);
+    const baseCand = evaluatePlacementCandidate(doc, w.id, startRow, startCol);
+    const exclusion = findWordExclusionInternal(doc, w.id, startRow, startCol);
+    return { ...baseCand, exclusion };
   });
 
-  const sevRank = (sev: ConflictSeverity): number =>
-    sev === 'none' ? 0 : sev === 'soft' ? 1 : 2;
+  const candidateRank = (c: PlacementCandidate): number => {
+    if (c.isAlreadyPlacedHere) return -1;
+    if (c.severity === 'hard') return 4;
+    if (c.exclusion) {
+      return c.exclusion.certainty === 'fact' ? 3 : 2;
+    }
+    return c.severity === 'soft' ? 1 : 0;
+  };
 
-  // Sortierung: none (normal) -> soft (leicht rot) -> hard (abgedunkelt)
+  // Sortierung: platziert -> offen (none -> soft) -> ausgeschlossen (assumption/backtrack -> fact) -> hard
   candidates.sort((a, b) => {
-    const sr = sevRank(a.severity) - sevRank(b.severity);
+    const sr = candidateRank(a) - candidateRank(b);
     if (sr !== 0) return sr;
     const aPlacedElsewhere = placedIds.has(a.word.id) && !a.isAlreadyPlacedHere;
     const bPlacedElsewhere = placedIds.has(b.word.id) && !b.isAlreadyPlacedHere;

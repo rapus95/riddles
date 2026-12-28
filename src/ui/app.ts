@@ -14,13 +14,13 @@ import {
   createBubble,
   createBubbleScenario,
   createInitialStore,
+  cycleLineBubbleOrder,
   deleteBubble,
   deleteBubbleScenario,
   deserializeDocument,
   discardBranch,
-  duplicateBubble,
   duplicateBubbleScenario,
-  loadPersistedDocument,
+  loadAndMigratePersistedDocument,
   loadPresetSetup,
   mergeBubbles,
   openAlignDialog,
@@ -30,10 +30,8 @@ import {
   removeBubbleSlot,
   removePlacement,
   removeWordLink,
-  reorderBubbleSlot,
   resizeGrid,
   restoreBranch,
-  rotateBubbleSlots,
   serializeDocument,
   setActiveBubbleId,
   setActiveScenario,
@@ -45,6 +43,8 @@ import {
   setLinkSourceWordId,
   setNotice,
   setPlacementCertainty,
+  setPlacementMatrixMode,
+  setPlacementMatrixOrientation,
   setPlacementTab,
   setPuzzleName,
   setScenarioBubbleCount,
@@ -56,7 +56,9 @@ import {
   toggleCrossLength,
   toggleCrossLetter,
   toggleHBarrier,
+  toggleLineBubbleExclusion,
   toggleVBarrier,
+  toggleWordPlacementExclusion,
   undo,
   type StoreState,
 } from '../store/puzzleStore.ts';
@@ -68,10 +70,13 @@ import { renderPlacementView } from './placementView.ts';
 import { renderSetupView } from './setupView.ts';
 
 export function mountApp(root: HTMLElement): void {
-  const persisted = loadPersistedDocument();
+  const loaded = loadAndMigratePersistedDocument();
   let state: StoreState = createInitialStore();
-  if (persisted) {
-    state = { ...state, doc: persisted };
+  if (loaded) {
+    state = { ...state, doc: loaded.doc };
+    if (loaded.migrated) {
+      persistDocument(loaded.doc);
+    }
   }
 
   let noticeTimer: number | null = null;
@@ -256,16 +261,21 @@ export function mountApp(root: HTMLElement): void {
         renderBubblesView(main, state, {
           onSetOrientation: (orient) => update(setBubblesOrientation(state, orient), false),
           onUpdateFilter: (patch) => update(setFilter(state, patch), false),
-          onCreateBubble: (orient, slots) => update(createBubble(state, orient, slots)),
+          onCreateBubble: (orient, slots) => {
+            const beforeCount = state.doc.bubbles.length;
+            const next = createBubble(state, orient, slots);
+            update(next, next.doc.bubbles.length !== beforeCount);
+            if (next.doc.bubbles.length === beforeCount && slots.length > 0) {
+              const existing = next.doc.bubbles.find((b) => b.id === next.activeBubbleId);
+              if (existing) showNotice(`Bubble ${existing.slots.join('+')} existiert bereits`);
+            }
+          },
           onSelectActiveBubble: (id) => update(setActiveBubbleId(state, id), false),
           onAppendSlot: (bId, len) => update(appendBubbleSlot(state, bId, len)),
           onMergeBubbles: (srcId, targetId) => {
             update(mergeBubbles(state, srcId, targetId));
             showNotice('Bubbles verschmolzen');
           },
-          onReorderSlot: (bId, from, to) => update(reorderBubbleSlot(state, bId, from, to)),
-          onRotateBubble: (bId, dir) => update(rotateBubbleSlots(state, bId, dir)),
-          onDuplicateBubble: (bId) => update(duplicateBubble(state, bId)),
           onRemoveSlot: (bId, idx) => update(removeBubbleSlot(state, bId, idx)),
           onDeleteBubble: (bId) => update(deleteBubble(state, bId)),
           onCreateScenario: (orient) => update(createBubbleScenario(state, orient)),
@@ -299,7 +309,14 @@ export function mountApp(root: HTMLElement): void {
             showNotice(`Bubble auf ${orient === 'H' ? 'Z' : 'S'}${idx + 1} gesetzt`);
           },
           onClearLineBubble: (orient, idx) => update(clearLineBubble(state, orient, idx)),
-          onRotateBubble: (bId) => update(rotateBubbleSlots(state, bId, 1)),
+          onCycleLineBubbleOrder: (orient, idx) => update(cycleLineBubbleOrder(state, orient, idx, 1)),
+          onToggleLineBubbleExclusion: (orient, idx, bId) =>
+            update(toggleLineBubbleExclusion(state, orient, idx, bId)),
+          onToggleWordExclusion: (wordId, r, c) =>
+            update(toggleWordPlacementExclusion(state, wordId, r, c)),
+          onSetMatrixOrientation: (orient) =>
+            update(setPlacementMatrixOrientation(state, orient), false),
+          onSetMatrixMode: (mode) => update(setPlacementMatrixMode(state, mode), false),
           onPlaceWord: (wordId, r, c) => update(placeWordWithCluster(state, wordId, r, c)),
           onRemovePlacement: (wordId, includeCluster) =>
             update(removePlacement(state, wordId, includeCluster)),

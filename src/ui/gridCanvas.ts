@@ -1,4 +1,11 @@
-import { evaluateBubbleOnLine, evaluateGridState, getBubbleSlots } from '../model/conflicts.ts';
+import { uniquePermutations } from '../model/combinatorics.ts';
+import {
+  evaluateBubbleOnLine,
+  evaluateGridState,
+  getLineBubbleSlots,
+  getSlotsRanges,
+} from '../model/conflicts.ts';
+import { summarizeLineWorldlines } from '../model/exclusions.ts';
 import {
   cellKey,
   lineKey,
@@ -22,7 +29,7 @@ export type GridRenderOptions = {
   readonly onToggleHBarrier?: (row: number, col: number) => void;
   readonly onLineHeaderClick?: (orientation: Orientation, index: number) => void;
   readonly onClearLineBubble?: (orientation: Orientation, index: number) => void;
-  readonly onRotateLineBubble?: (bubbleId: string) => void;
+  readonly onCycleLineBubbleOrder?: (orientation: Orientation, index: number) => void;
   readonly onStartWordDrag?: (
     cellEl: HTMLElement,
     wordId: string,
@@ -45,18 +52,40 @@ export function renderGridCanvas(
 
   const bubbleVDividers = new Set<CellKey>();
   const bubbleHDividers = new Set<CellKey>();
-  const hBubbleByRow = new Map<number, { readonly id: string; readonly label: string; readonly conflict: boolean; readonly certainty: ClaimCertainty }>();
-  const vBubbleByCol = new Map<number, { readonly id: string; readonly label: string; readonly conflict: boolean; readonly certainty: ClaimCertainty }>();
+  const hBubbleByRow = new Map<
+    number,
+    {
+      readonly id: string;
+      readonly label: string;
+      readonly conflict: boolean;
+      readonly certainty: ClaimCertainty;
+      readonly canCycle: boolean;
+    }
+  >();
+  const vBubbleByCol = new Map<
+    number,
+    {
+      readonly id: string;
+      readonly label: string;
+      readonly conflict: boolean;
+      readonly certainty: ClaimCertainty;
+      readonly canCycle: boolean;
+    }
+  >();
+  const hBubbleCount = doc.bubbles.filter((b) => b.orientation === 'H').length;
+  const vBubbleCount = doc.bubbles.filter((b) => b.orientation === 'V').length;
 
   if (options.mode === 'placement') {
     for (const [rStr, bId] of Object.entries(doc.lineBubbles.H)) {
       const r = Number(rStr);
       const b = doc.bubbles.find((x) => x.id === bId);
       if (!b) continue;
-      const conflict = evaluateBubbleOnLine(doc, b, 'H', r).length > 0;
+      const lineSlots = getLineBubbleSlots(doc, 'H', r) ?? b.slots;
+      const conflict = evaluateBubbleOnLine(doc, b, 'H', r, lineSlots).length > 0;
       const certainty: ClaimCertainty = doc.lineBubbleCertainty?.H[r] ?? 'assumption';
-      hBubbleByRow.set(r, { id: b.id, label: b.slots.join('+'), conflict, certainty });
-      const slots = getBubbleSlots(b);
+      const canCycle = uniquePermutations(b.slots).length > 1;
+      hBubbleByRow.set(r, { id: b.id, label: lineSlots.join('+'), conflict, certainty, canCycle });
+      const slots = getSlotsRanges(lineSlots);
       for (let i = 0; i < slots.length - 1; i += 1) {
         const end = slots[i]!.end;
         if (end < cols - 1) bubbleVDividers.add(cellKey(r, end));
@@ -66,10 +95,12 @@ export function renderGridCanvas(
       const c = Number(cStr);
       const b = doc.bubbles.find((x) => x.id === bId);
       if (!b) continue;
-      const conflict = evaluateBubbleOnLine(doc, b, 'V', c).length > 0;
+      const lineSlots = getLineBubbleSlots(doc, 'V', c) ?? b.slots;
+      const conflict = evaluateBubbleOnLine(doc, b, 'V', c, lineSlots).length > 0;
       const certainty: ClaimCertainty = doc.lineBubbleCertainty?.V[c] ?? 'assumption';
-      vBubbleByCol.set(c, { id: b.id, label: b.slots.join('+'), conflict, certainty });
-      const slots = getBubbleSlots(b);
+      const canCycle = uniquePermutations(b.slots).length > 1;
+      vBubbleByCol.set(c, { id: b.id, label: lineSlots.join('+'), conflict, certainty, canCycle });
+      const slots = getSlotsRanges(lineSlots);
       for (let i = 0; i < slots.length - 1; i += 1) {
         const end = slots[i]!.end;
         if (end < rows - 1) bubbleHDividers.add(cellKey(end, c));
@@ -172,20 +203,18 @@ export function renderGridCanvas(
   const activeSlotCells = new Set<CellKey>();
   if (options.mode === 'placement' && options.selectedCell) {
     const [sr, sc] = options.selectedCell;
-    const hId = doc.lineBubbles.H[sr];
-    if (hId) {
-      const b = doc.bubbles.find((x) => x.id === hId);
-      const slot = b ? getBubbleSlots(b).find((s) => sc >= s.start && sc <= s.end) : null;
+    const hSlots = getLineBubbleSlots(doc, 'H', sr);
+    if (hSlots) {
+      const slot = getSlotsRanges(hSlots).find((s) => sc >= s.start && sc <= s.end) ?? null;
       if (slot) {
         for (let c = slot.start; c <= slot.end && c < cols; c += 1) {
           activeSlotCells.add(cellKey(sr, c));
         }
       }
     }
-    const vId = doc.lineBubbles.V[sc];
-    if (vId) {
-      const b = doc.bubbles.find((x) => x.id === vId);
-      const slot = b ? getBubbleSlots(b).find((s) => sr >= s.start && sr <= s.end) : null;
+    const vSlots = getLineBubbleSlots(doc, 'V', sc);
+    if (vSlots) {
+      const slot = getSlotsRanges(vSlots).find((s) => sr >= s.start && sr <= s.end) ?? null;
       if (slot) {
         for (let r = slot.start; r <= slot.end && r < rows; r += 1) {
           activeSlotCells.add(cellKey(r, sc));
@@ -193,6 +222,21 @@ export function renderGridCanvas(
       }
     }
   }
+
+  const renderWorldlineBadge = (orient: Orientation, idx: number, totalCount: number): string => {
+    if (options.mode !== 'placement' || totalCount === 0) return '';
+    const summary = summarizeLineWorldlines(doc, orient, idx);
+    if (summary.openCount === 1) {
+      return `<span class="line-worldline-badge is-naked" title="Naked Single: nur 1 offene Bubble übrig">1!</span>`;
+    }
+    if (summary.openCount === 0) {
+      return `<span class="line-worldline-badge is-dead" title="Widerspruch: 0 offene Bubbles">0!</span>`;
+    }
+    if (summary.openCount < totalCount) {
+      return `<span class="line-worldline-badge is-narrowed" title="${summary.openCount} von ${totalCount} Bubbles offen">${summary.openCount}?</span>`;
+    }
+    return '';
+  };
 
   const headColWidth = options.mode === 'placement' ? '68px' : '30px';
   const colTemplate = `${headColWidth} repeat(${cols}, minmax(26px, 1fr))`;
@@ -210,10 +254,10 @@ export function renderGridCanvas(
     const bubbleHtml = bInfo
       ? `<span class="header-bubble-chip is-v ${conflictCls} ${certCls}" title="Spalte ${c + 1}: ${esc(bInfo.label)} (${bInfo.certainty})">
            <span>${esc(bInfo.label)}</span>
-           <button type="button" class="chip-mini-btn" data-rotate-bubble="${esc(bInfo.id)}" title="Slots rotieren">↻</button>
+           ${bInfo.canCycle ? `<button type="button" class="chip-mini-btn" data-cycle-line="V:${c}" title="Anordnung nur für Spalte ${c + 1} wechseln">↻</button>` : ''}
            <button type="button" class="chip-mini-btn" data-clear-line="V:${c}" title="Bubble entfernen">×</button>
          </span>`
-      : '';
+      : renderWorldlineBadge('V', c, vBubbleCount);
     return `<div class="grid-col-head ${hl} ${conflictCls}" data-line-drop="V:${c}" data-line-head="V:${c}">
       <span class="head-idx">S${c + 1}</span>
       ${bubbleHtml}
@@ -239,10 +283,10 @@ export function renderGridCanvas(
         bInfo
           ? `<span class="header-bubble-chip is-h ${conflictCls} ${certCls}" title="Zeile ${r + 1}: ${esc(bInfo.label)} (${bInfo.certainty})">
                <span>${esc(bInfo.label)}</span>
-               <button type="button" class="chip-mini-btn" data-rotate-bubble="${esc(bInfo.id)}" title="Slots rotieren">↻</button>
+               ${bInfo.canCycle ? `<button type="button" class="chip-mini-btn" data-cycle-line="H:${r}" title="Anordnung nur für Zeile ${r + 1} wechseln">↻</button>` : ''}
                <button type="button" class="chip-mini-btn" data-clear-line="H:${r}" title="Bubble entfernen">×</button>
              </span>`
-          : ''
+          : renderWorldlineBadge('H', r, hBubbleCount)
       }
     </div>`;
 
@@ -380,11 +424,11 @@ export function renderGridCanvas(
     });
   });
 
-  container.querySelectorAll<HTMLButtonElement>('[data-rotate-bubble]').forEach((btn) => {
+  container.querySelectorAll<HTMLButtonElement>('[data-cycle-line]').forEach((btn) => {
     btn.addEventListener('click', (ev) => {
       ev.stopPropagation();
-      const bId = btn.dataset['rotateBubble'];
-      if (bId) options.onRotateLineBubble?.(bId);
+      const [orient, idxStr] = (btn.dataset['cycleLine'] ?? 'H:0').split(':');
+      options.onCycleLineBubbleOrder?.(orient as Orientation, Number(idxStr));
     });
   });
 }

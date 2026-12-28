@@ -4,27 +4,40 @@ import {
   makeWordLinkId,
   projectClusterPlacement,
 } from '../model/clusters.ts';
+import {
+  bubbleMultisetKey,
+  canonicalizeSlots,
+  nextUniquePermutation,
+  sameMultiset,
+} from '../model/combinatorics.ts';
+import { evaluateBubbleMultisetOnLine, getLineBubbleSlots } from '../model/conflicts.ts';
+import { EMPTY_EXCLUSIONS } from '../model/exclusions.ts';
 import { parseWordList } from '../model/parser.ts';
 import { createDocumentFromSetup, createPreset168 } from '../model/presets.ts';
 import {
   cellKey,
   type AppStep,
   type BranchSnapshot,
-  type ClaimCertainty,
   type BubbleScenario,
+  type ClaimCertainty,
   type CombinatoricsBubble,
   type LineBubbleCertainties,
+  type LineBubbleExclusion,
+  type LineBubbleOrders,
   type Orientation,
   type PendingAlignDialog,
   type PlacedWord,
   type PuzzleDocument,
+  type PuzzleExclusions,
   type PuzzleSetup,
   type SetupToolMode,
   type WordFilter,
   type WordLink,
+  type WordPlacementExclusion,
 } from '../model/types.ts';
 
 export type PlacementDrawerTab = 'cell' | 'bubbles' | 'words';
+export type PlacementMatrixMode = 'exclude' | 'assign';
 
 export type StoreState = {
   readonly doc: PuzzleDocument;
@@ -37,6 +50,8 @@ export type StoreState = {
   readonly filter: WordFilter;
   readonly setupToolMode: SetupToolMode;
   readonly placementTab: PlacementDrawerTab;
+  readonly placementMatrixOrientation: Orientation;
+  readonly placementMatrixMode: PlacementMatrixMode;
   readonly linkSourceWordId: string | null;
   readonly claimMode: ClaimCertainty;
   readonly branchSnapshot: BranchSnapshot | null;
@@ -92,6 +107,8 @@ export function createInitialStore(setup?: PuzzleSetup): StoreState {
     },
     setupToolMode: 'auto',
     placementTab: 'cell',
+    placementMatrixOrientation: 'H',
+    placementMatrixMode: 'exclude',
     linkSourceWordId: null,
     claimMode: 'assumption',
     branchSnapshot: null,
@@ -136,6 +153,22 @@ export function setActiveBubbleId(state: StoreState, bubbleId: string | null): S
 
 export function setPlacementTab(state: StoreState, tab: PlacementDrawerTab): StoreState {
   return { ...state, placementTab: tab };
+}
+
+export function setPlacementMatrixOrientation(
+  state: StoreState,
+  orientation: Orientation,
+): StoreState {
+  if (state.placementMatrixOrientation === orientation) return state;
+  return { ...state, placementMatrixOrientation: orientation };
+}
+
+export function setPlacementMatrixMode(
+  state: StoreState,
+  mode: PlacementMatrixMode,
+): StoreState {
+  if (state.placementMatrixMode === mode) return state;
+  return { ...state, placementMatrixMode: mode };
 }
 
 export function setClaimMode(state: StoreState, mode: ClaimCertainty): StoreState {
@@ -492,12 +525,18 @@ export function setWordList(
     (l) => validIds.has(l.hWordId) && validIds.has(l.vWordId),
   );
   const placements = state.doc.placements.filter((p) => validIds.has(p.wordId));
+  const prevExcl = state.doc.exclusions ?? EMPTY_EXCLUSIONS;
+  const exclusions: PuzzleExclusions = {
+    lineBubbles: prevExcl.lineBubbles,
+    wordPlacements: prevExcl.wordPlacements.filter((e) => validIds.has(e.wordId)),
+  };
 
   return commitDoc(state, {
     ...state.doc,
     setup: { ...state.doc.setup, words },
     links,
     placements,
+    exclusions,
   });
 }
 
@@ -511,16 +550,43 @@ export function loadPresetSetup(state: StoreState, setup: PuzzleSetup): StoreSta
   });
 }
 
+function stripLineOrdersForBubble(
+  doc: PuzzleDocument,
+  bubbleId: string,
+): LineBubbleOrders {
+  const prev = doc.lineBubbleOrders ?? { H: {}, V: {} };
+  const nextH: Record<number, readonly number[]> = {};
+  for (const [k, v] of Object.entries(prev.H)) {
+    const idx = Number(k);
+    if (doc.lineBubbles.H[idx] !== bubbleId) nextH[idx] = v;
+  }
+  const nextV: Record<number, readonly number[]> = {};
+  for (const [k, v] of Object.entries(prev.V)) {
+    const idx = Number(k);
+    if (doc.lineBubbles.V[idx] !== bubbleId) nextV[idx] = v;
+  }
+  return { H: nextH, V: nextV };
+}
+
 export function createBubble(
   state: StoreState,
   orientation: Orientation,
   initialSlots: readonly number[] = [],
 ): StoreState {
+  const slots = canonicalizeSlots(initialSlots);
+  if (slots.length > 0) {
+    const existing = state.doc.bubbles.find(
+      (b) => b.orientation === orientation && sameMultiset(b.slots, slots),
+    );
+    if (existing) {
+      return { ...state, activeBubbleId: existing.id };
+    }
+  }
   const id = nextId(`bubble-${orientation}`);
   const bubble: CombinatoricsBubble = {
     id,
     orientation,
-    slots: initialSlots.filter((n) => n > 0),
+    slots,
   };
   return commitDoc(
     state,
@@ -538,80 +604,30 @@ export function appendBubbleSlot(
   length: number,
 ): StoreState {
   if (length <= 0) return state;
+  const target = state.doc.bubbles.find((b) => b.id === bubbleId);
+  if (!target) return state;
+  const nextSlots = canonicalizeSlots([...target.slots, length]);
   const bubbles = state.doc.bubbles.map((b) =>
-    b.id === bubbleId ? { ...b, slots: [...b.slots, length] } : b,
+    b.id === bubbleId ? { ...b, slots: nextSlots } : b,
   );
-  return commitDoc(state, { ...state.doc, bubbles }, { activeBubbleId: bubbleId });
+  return commitDoc(
+    state,
+    {
+      ...state.doc,
+      bubbles,
+      lineBubbleOrders: stripLineOrdersForBubble(state.doc, bubbleId),
+    },
+    { activeBubbleId: bubbleId },
+  );
 }
 
 export function insertBubbleSlot(
   state: StoreState,
   bubbleId: string,
   length: number,
-  index: number,
+  _index: number,
 ): StoreState {
-  if (length <= 0) return state;
-  const bubbles = state.doc.bubbles.map((b) => {
-    if (b.id !== bubbleId) return b;
-    const clamped = Math.max(0, Math.min(b.slots.length, index));
-    const slots = [...b.slots];
-    slots.splice(clamped, 0, length);
-    return { ...b, slots };
-  });
-  return commitDoc(state, { ...state.doc, bubbles }, { activeBubbleId: bubbleId });
-}
-
-export function reorderBubbleSlot(
-  state: StoreState,
-  bubbleId: string,
-  fromIndex: number,
-  toIndex: number,
-): StoreState {
-  if (fromIndex === toIndex) return state;
-  const bubbles = state.doc.bubbles.map((b) => {
-    if (b.id !== bubbleId) return b;
-    if (fromIndex < 0 || fromIndex >= b.slots.length) return b;
-    const clampedTo = Math.max(0, Math.min(b.slots.length - 1, toIndex));
-    const slots = [...b.slots];
-    const [item] = slots.splice(fromIndex, 1);
-    if (item === undefined) return b;
-    slots.splice(clampedTo, 0, item);
-    return { ...b, slots };
-  });
-  return commitDoc(state, { ...state.doc, bubbles });
-}
-
-export function rotateBubbleSlots(
-  state: StoreState,
-  bubbleId: string,
-  direction: 1 | -1 = 1,
-): StoreState {
-  const bubbles = state.doc.bubbles.map((b) => {
-    if (b.id !== bubbleId || b.slots.length <= 1) return b;
-    if (direction === 1) {
-      const last = b.slots[b.slots.length - 1]!;
-      return { ...b, slots: [last, ...b.slots.slice(0, -1)] };
-    }
-    const first = b.slots[0]!;
-    return { ...b, slots: [...b.slots.slice(1), first] };
-  });
-  return commitDoc(state, { ...state.doc, bubbles });
-}
-
-export function duplicateBubble(state: StoreState, bubbleId: string): StoreState {
-  const src = state.doc.bubbles.find((b) => b.id === bubbleId);
-  if (!src) return state;
-  const id = nextId(`bubble-${src.orientation}`);
-  const copy: CombinatoricsBubble = {
-    id,
-    orientation: src.orientation,
-    slots: [...src.slots],
-  };
-  return commitDoc(
-    state,
-    { ...state.doc, bubbles: [...state.doc.bubbles, copy] },
-    { activeBubbleId: id },
-  );
+  return appendBubbleSlot(state, bubbleId, length);
 }
 
 export function removeBubbleSlot(
@@ -621,21 +637,56 @@ export function removeBubbleSlot(
 ): StoreState {
   const bubbles = state.doc.bubbles.map((b) => {
     if (b.id !== bubbleId) return b;
-    return { ...b, slots: b.slots.filter((_, i) => i !== slotIndex) };
+    return { ...b, slots: canonicalizeSlots(b.slots.filter((_, i) => i !== slotIndex)) };
   });
-  return commitDoc(state, { ...state.doc, bubbles });
+  return commitDoc(state, {
+    ...state.doc,
+    bubbles,
+    lineBubbleOrders: stripLineOrdersForBubble(state.doc, bubbleId),
+  });
 }
 
 export function deleteBubble(state: StoreState, bubbleId: string): StoreState {
   const bubbles = state.doc.bubbles.filter((b) => b.id !== bubbleId);
   const nextH: Record<number, string> = {};
+  const nextOrdersH: Record<number, readonly number[]> = {};
+  const nextCertH: Record<number, ClaimCertainty> = {};
+  const prevOrders = state.doc.lineBubbleOrders ?? { H: {}, V: {} };
+  const prevCert = state.doc.lineBubbleCertainty ?? { H: {}, V: {} };
+
   for (const [k, v] of Object.entries(state.doc.lineBubbles.H)) {
-    if (v !== bubbleId) nextH[Number(k)] = v;
+    const idx = Number(k);
+    if (v !== bubbleId) {
+      nextH[idx] = v;
+      if (prevOrders.H[idx]) nextOrdersH[idx] = prevOrders.H[idx]!;
+      if (prevCert.H[idx]) nextCertH[idx] = prevCert.H[idx]!;
+    }
   }
   const nextV: Record<number, string> = {};
+  const nextOrdersV: Record<number, readonly number[]> = {};
+  const nextCertV: Record<number, ClaimCertainty> = {};
   for (const [k, v] of Object.entries(state.doc.lineBubbles.V)) {
-    if (v !== bubbleId) nextV[Number(k)] = v;
+    const idx = Number(k);
+    if (v !== bubbleId) {
+      nextV[idx] = v;
+      if (prevOrders.V[idx]) nextOrdersV[idx] = prevOrders.V[idx]!;
+      if (prevCert.V[idx]) nextCertV[idx] = prevCert.V[idx]!;
+    }
   }
+
+  const bubbleScenarios = state.doc.bubbleScenarios?.map((s) => {
+    if (!(bubbleId in s.counts)) return s;
+    const counts = { ...s.counts };
+    delete counts[bubbleId];
+    return { ...s, counts };
+  });
+
+  const prevExcl = state.doc.exclusions ?? EMPTY_EXCLUSIONS;
+  const exclusions: PuzzleExclusions = {
+    lineBubbles: prevExcl.lineBubbles.filter((e) => e.bubbleId !== bubbleId),
+    wordPlacements: prevExcl.wordPlacements,
+  };
+
   const activeBubbleId = state.activeBubbleId === bubbleId ? null : state.activeBubbleId;
   return commitDoc(
     state,
@@ -643,6 +694,10 @@ export function deleteBubble(state: StoreState, bubbleId: string): StoreState {
       ...state.doc,
       bubbles,
       lineBubbles: { H: nextH, V: nextV },
+      lineBubbleOrders: { H: nextOrdersH, V: nextOrdersV },
+      lineBubbleCertainty: { H: nextCertH, V: nextCertV },
+      ...(bubbleScenarios ? { bubbleScenarios } : {}),
+      exclusions,
     },
     { activeBubbleId },
   );
@@ -659,11 +714,10 @@ export function mergeBubbles(
   if (!src || !target) return state;
   if (src.orientation !== target.orientation) return state;
 
+  const mergedSlots = canonicalizeSlots([...target.slots, ...src.slots]);
   const bubbles = state.doc.bubbles
     .filter((b) => b.id !== sourceBubbleId)
-    .map((b) =>
-      b.id === targetBubbleId ? { ...b, slots: [...b.slots, ...src.slots] } : b,
-    );
+    .map((b) => (b.id === targetBubbleId ? { ...b, slots: mergedSlots } : b));
 
   const nextH: Record<number, string> = {};
   for (const [k, v] of Object.entries(state.doc.lineBubbles.H)) {
@@ -674,9 +728,60 @@ export function mergeBubbles(
     nextV[Number(k)] = v === sourceBubbleId ? targetBubbleId : v;
   }
 
+  // Entferne veraltete Reihenfolgen für alle Linien, die src oder target nutzten
+  const prevOrders = state.doc.lineBubbleOrders ?? { H: {}, V: {} };
+  const nextOrdersH: Record<number, readonly number[]> = {};
+  for (const [k, v] of Object.entries(prevOrders.H)) {
+    const idx = Number(k);
+    if (nextH[idx] !== targetBubbleId) nextOrdersH[idx] = v;
+  }
+  const nextOrdersV: Record<number, readonly number[]> = {};
+  for (const [k, v] of Object.entries(prevOrders.V)) {
+    const idx = Number(k);
+    if (nextV[idx] !== targetBubbleId) nextOrdersV[idx] = v;
+  }
+
+  // Summiere Szenario-Zähler von src in target
+  const bubbleScenarios = state.doc.bubbleScenarios?.map((s) => {
+    const srcCount = s.counts[sourceBubbleId] ?? 0;
+    const tgtCount = s.counts[targetBubbleId] ?? 0;
+    if (!(sourceBubbleId in s.counts)) return s;
+    const counts: Record<string, number> = { ...s.counts };
+    delete counts[sourceBubbleId];
+    counts[targetBubbleId] = tgtCount + srcCount;
+    return { ...s, counts };
+  });
+
+  // Remap + dedupliziere Ausschlüsse
+  const prevExcl = state.doc.exclusions ?? EMPTY_EXCLUSIONS;
+  const seenExcl = new Set<string>();
+  const lineBubblesExcl: LineBubbleExclusion[] = [];
+  for (const e of prevExcl.lineBubbles) {
+    const mappedId = e.bubbleId === sourceBubbleId ? targetBubbleId : e.bubbleId;
+    const key = `${e.orientation}:${e.lineIndex}:${mappedId}`;
+    if (seenExcl.has(key)) continue;
+    seenExcl.add(key);
+    lineBubblesExcl.push({
+      orientation: e.orientation,
+      lineIndex: e.lineIndex,
+      bubbleId: mappedId,
+      certainty: e.certainty,
+    });
+  }
+
   return commitDoc(
     state,
-    { ...state.doc, bubbles, lineBubbles: { H: nextH, V: nextV } },
+    {
+      ...state.doc,
+      bubbles,
+      lineBubbles: { H: nextH, V: nextV },
+      lineBubbleOrders: { H: nextOrdersH, V: nextOrdersV },
+      ...(bubbleScenarios ? { bubbleScenarios } : {}),
+      exclusions: {
+        lineBubbles: lineBubblesExcl,
+        wordPlacements: prevExcl.wordPlacements,
+      },
+    },
     { activeBubbleId: targetBubbleId },
   );
 }
@@ -712,17 +817,45 @@ export function assignLineBubble(
   orientation: Orientation,
   lineIndex: number,
   bubbleId: string,
+  explicitOrder?: readonly number[],
 ): StoreState {
+  const bubble = state.doc.bubbles.find((b) => b.id === bubbleId);
+  if (!bubble) return state;
+  const order =
+    explicitOrder && sameMultiset(explicitOrder, bubble.slots)
+      ? [...explicitOrder]
+      : [...evaluateBubbleMultisetOnLine(state.doc, bubble, orientation, lineIndex).bestOrder];
+
   const nextLineBubbles =
     orientation === 'H'
       ? { H: { ...state.doc.lineBubbles.H, [lineIndex]: bubbleId }, V: state.doc.lineBubbles.V }
       : { H: state.doc.lineBubbles.H, V: { ...state.doc.lineBubbles.V, [lineIndex]: bubbleId } };
+  const prevOrders: LineBubbleOrders = state.doc.lineBubbleOrders ?? { H: {}, V: {} };
+  const lineBubbleOrders: LineBubbleOrders =
+    orientation === 'H'
+      ? { H: { ...prevOrders.H, [lineIndex]: order }, V: prevOrders.V }
+      : { H: prevOrders.H, V: { ...prevOrders.V, [lineIndex]: order } };
   const prevCert: LineBubbleCertainties = state.doc.lineBubbleCertainty ?? { H: {}, V: {} };
   const lineBubbleCertainty: LineBubbleCertainties =
     orientation === 'H'
       ? { H: { ...prevCert.H, [lineIndex]: state.claimMode }, V: prevCert.V }
       : { H: prevCert.H, V: { ...prevCert.V, [lineIndex]: state.claimMode } };
-  return commitDoc(state, { ...state.doc, lineBubbles: nextLineBubbles, lineBubbleCertainty });
+
+  const prevExcl = state.doc.exclusions ?? EMPTY_EXCLUSIONS;
+  const exclusions: PuzzleExclusions = {
+    lineBubbles: prevExcl.lineBubbles.filter(
+      (e) => !(e.orientation === orientation && e.lineIndex === lineIndex && e.bubbleId === bubbleId),
+    ),
+    wordPlacements: prevExcl.wordPlacements,
+  };
+
+  return commitDoc(state, {
+    ...state.doc,
+    lineBubbles: nextLineBubbles,
+    lineBubbleOrders,
+    lineBubbleCertainty,
+    exclusions,
+  });
 }
 
 export function clearLineBubble(
@@ -737,6 +870,13 @@ export function clearLineBubble(
     orientation === 'H'
       ? { H: nextMap, V: state.doc.lineBubbles.V }
       : { H: state.doc.lineBubbles.H, V: nextMap };
+  const prevOrders: LineBubbleOrders = state.doc.lineBubbleOrders ?? { H: {}, V: {} };
+  const nextOrdersMap: Record<number, readonly number[]> = { ...prevOrders[orientation] };
+  delete nextOrdersMap[lineIndex];
+  const lineBubbleOrders: LineBubbleOrders =
+    orientation === 'H'
+      ? { H: nextOrdersMap, V: prevOrders.V }
+      : { H: prevOrders.H, V: nextOrdersMap };
   const prevCert: LineBubbleCertainties = state.doc.lineBubbleCertainty ?? { H: {}, V: {} };
   const nextCertMap: Record<number, ClaimCertainty> = { ...prevCert[orientation] };
   delete nextCertMap[lineIndex];
@@ -744,7 +884,143 @@ export function clearLineBubble(
     orientation === 'H'
       ? { H: nextCertMap, V: prevCert.V }
       : { H: prevCert.H, V: nextCertMap };
-  return commitDoc(state, { ...state.doc, lineBubbles, lineBubbleCertainty });
+  return commitDoc(state, {
+    ...state.doc,
+    lineBubbles,
+    lineBubbleOrders,
+    lineBubbleCertainty,
+  });
+}
+
+export function cycleLineBubbleOrder(
+  state: StoreState,
+  orientation: Orientation,
+  lineIndex: number,
+  direction: 1 | -1 = 1,
+): StoreState {
+  const bubbleId = state.doc.lineBubbles[orientation][lineIndex];
+  if (!bubbleId) return state;
+  const bubble = state.doc.bubbles.find((b) => b.id === bubbleId);
+  if (!bubble) return state;
+  const current = getLineBubbleSlots(state.doc, orientation, lineIndex) ?? bubble.slots;
+  const next = nextUniquePermutation(bubble.slots, current, direction);
+  const unchanged =
+    next.length === current.length && next.every((v, i) => v === current[i]);
+  if (unchanged) return state;
+
+  const prevOrders: LineBubbleOrders = state.doc.lineBubbleOrders ?? { H: {}, V: {} };
+  const lineBubbleOrders: LineBubbleOrders =
+    orientation === 'H'
+      ? { H: { ...prevOrders.H, [lineIndex]: next }, V: prevOrders.V }
+      : { H: prevOrders.H, V: { ...prevOrders.V, [lineIndex]: next } };
+  return commitDoc(state, { ...state.doc, lineBubbleOrders });
+}
+
+export function toggleLineBubbleExclusion(
+  state: StoreState,
+  orientation: Orientation,
+  lineIndex: number,
+  bubbleId: string,
+): StoreState {
+  const prevExcl = state.doc.exclusions ?? EMPTY_EXCLUSIONS;
+  const existingIdx = prevExcl.lineBubbles.findIndex(
+    (e) =>
+      e.orientation === orientation &&
+      e.lineIndex === lineIndex &&
+      e.bubbleId === bubbleId &&
+      e.order === undefined,
+  );
+  if (existingIdx >= 0) {
+    return commitDoc(state, {
+      ...state.doc,
+      exclusions: {
+        lineBubbles: prevExcl.lineBubbles.filter((_, i) => i !== existingIdx),
+        wordPlacements: prevExcl.wordPlacements,
+      },
+    });
+  }
+
+  const nextEntry: LineBubbleExclusion = {
+    orientation,
+    lineIndex,
+    bubbleId,
+    certainty: state.claimMode,
+  };
+  let nextDoc: PuzzleDocument = {
+    ...state.doc,
+    exclusions: {
+      lineBubbles: [...prevExcl.lineBubbles, nextEntry],
+      wordPlacements: prevExcl.wordPlacements,
+    },
+  };
+
+  // Falls genau diese Bubble auf dieser Linie aktiv zugewiesen ist, Zuweisung aufheben
+  if (state.doc.lineBubbles[orientation][lineIndex] === bubbleId) {
+    const nextMap: Record<number, string> = { ...state.doc.lineBubbles[orientation] };
+    delete nextMap[lineIndex];
+    const prevOrders: LineBubbleOrders = state.doc.lineBubbleOrders ?? { H: {}, V: {} };
+    const nextOrdersMap: Record<number, readonly number[]> = { ...prevOrders[orientation] };
+    delete nextOrdersMap[lineIndex];
+    const prevCert: LineBubbleCertainties = state.doc.lineBubbleCertainty ?? { H: {}, V: {} };
+    const nextCertMap: Record<number, ClaimCertainty> = { ...prevCert[orientation] };
+    delete nextCertMap[lineIndex];
+    nextDoc = {
+      ...nextDoc,
+      lineBubbles:
+        orientation === 'H'
+          ? { H: nextMap, V: state.doc.lineBubbles.V }
+          : { H: state.doc.lineBubbles.H, V: nextMap },
+      lineBubbleOrders:
+        orientation === 'H'
+          ? { H: nextOrdersMap, V: prevOrders.V }
+          : { H: prevOrders.H, V: nextOrdersMap },
+      lineBubbleCertainty:
+        orientation === 'H'
+          ? { H: nextCertMap, V: prevCert.V }
+          : { H: prevCert.H, V: nextCertMap },
+    };
+  }
+
+  return commitDoc(state, nextDoc);
+}
+
+export function toggleWordPlacementExclusion(
+  state: StoreState,
+  wordId: string,
+  row: number,
+  col: number,
+): StoreState {
+  const prevExcl = state.doc.exclusions ?? EMPTY_EXCLUSIONS;
+  const existingIdx = prevExcl.wordPlacements.findIndex(
+    (e) => e.wordId === wordId && e.row === row && e.col === col,
+  );
+  if (existingIdx >= 0) {
+    return commitDoc(state, {
+      ...state.doc,
+      exclusions: {
+        lineBubbles: prevExcl.lineBubbles,
+        wordPlacements: prevExcl.wordPlacements.filter((_, i) => i !== existingIdx),
+      },
+    });
+  }
+
+  const nextEntry: WordPlacementExclusion = {
+    wordId,
+    row,
+    col,
+    certainty: state.claimMode,
+  };
+  const placements = state.doc.placements.filter(
+    (p) => !(p.wordId === wordId && p.row === row && p.col === col),
+  );
+  return commitDoc(state, {
+    ...state.doc,
+    placements,
+    exclusions: {
+      lineBubbles: prevExcl.lineBubbles,
+      wordPlacements: [...prevExcl.wordPlacements, nextEntry],
+    },
+  });
 }
 
 export function placeWordWithCluster(
@@ -764,7 +1040,19 @@ export function placeWordWithCluster(
 
   const retained = state.doc.placements.filter((p) => !projectedMap.has(p.wordId));
   const placements = [...retained, ...projected];
-  return commitDoc(state, { ...state.doc, placements });
+  const prevExcl = state.doc.exclusions ?? EMPTY_EXCLUSIONS;
+  const wordPlacements = prevExcl.wordPlacements.filter((e) => {
+    const p = projectedMap.get(e.wordId);
+    return !(p && p.row === e.row && p.col === e.col);
+  });
+  return commitDoc(state, {
+    ...state.doc,
+    placements,
+    exclusions: {
+      lineBubbles: prevExcl.lineBubbles,
+      wordPlacements,
+    },
+  });
 }
 
 export function movePlacedWord(
@@ -831,6 +1119,142 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+export function migrateDocument(raw: PuzzleDocument): PuzzleDocument {
+  const rawBubbleById = new Map<string, CombinatoricsBubble>();
+  for (const b of raw.bubbles) rawBubbleById.set(b.id, b);
+
+  // 1. Zuerst pro Linie die bisherige geordnete Reihenfolge sichern, BEVOR Bubbles kanonisiert/dedupliziert werden
+  const ordersH: Record<number, readonly number[]> = {};
+  const ordersV: Record<number, readonly number[]> = {};
+  for (const orient of ['H', 'V'] as const) {
+    const targetOrders = orient === 'H' ? ordersH : ordersV;
+    const rawOrders = raw.lineBubbleOrders?.[orient] ?? {};
+    for (const [idxStr, bubbleId] of Object.entries(raw.lineBubbles[orient])) {
+      const idx = Number(idxStr);
+      const rawBubble = rawBubbleById.get(bubbleId);
+      if (!rawBubble) continue;
+      const storedOrder = rawOrders[idx];
+      if (storedOrder && sameMultiset(storedOrder, rawBubble.slots)) {
+        targetOrders[idx] = [...storedOrder];
+      } else {
+        targetOrders[idx] = [...rawBubble.slots];
+      }
+    }
+  }
+
+  // 2. Bubbles kanonisieren und identische (Orientierung, Multimenge) deduplizieren
+  const canonicalByKey = new Map<string, string>();
+  const idRemap = new Map<string, string>();
+  const bubbles: CombinatoricsBubble[] = [];
+
+  for (const b of raw.bubbles) {
+    const canon = canonicalizeSlots(b.slots);
+    if (canon.length === 0) {
+      bubbles.push({ ...b, slots: [] });
+      idRemap.set(b.id, b.id);
+      continue;
+    }
+    const key = bubbleMultisetKey(b.orientation, canon);
+    const existingId = canonicalByKey.get(key);
+    if (existingId) {
+      idRemap.set(b.id, existingId);
+    } else {
+      canonicalByKey.set(key, b.id);
+      idRemap.set(b.id, b.id);
+      bubbles.push({ ...b, slots: canon });
+    }
+  }
+  const validBubbleIds = new Set(bubbles.map((b) => b.id));
+  const validWordIds = new Set(raw.setup.words.map((w) => w.id));
+
+  // 3. lineBubbles, lineBubbleOrders, lineBubbleCertainty remappen
+  const nextLineBubblesH: Record<number, string> = {};
+  const nextLineBubblesV: Record<number, string> = {};
+  const nextCertH: Record<number, ClaimCertainty> = {};
+  const nextCertV: Record<number, ClaimCertainty> = {};
+  const finalOrdersH: Record<number, readonly number[]> = {};
+  const finalOrdersV: Record<number, readonly number[]> = {};
+
+  for (const orient of ['H', 'V'] as const) {
+    const srcLines = raw.lineBubbles[orient];
+    const srcOrders = orient === 'H' ? ordersH : ordersV;
+    const srcCert = raw.lineBubbleCertainty?.[orient] ?? {};
+    const dstLines = orient === 'H' ? nextLineBubblesH : nextLineBubblesV;
+    const dstOrders = orient === 'H' ? finalOrdersH : finalOrdersV;
+    const dstCert = orient === 'H' ? nextCertH : nextCertV;
+
+    for (const [idxStr, bubbleId] of Object.entries(srcLines)) {
+      const idx = Number(idxStr);
+      const mapped = idRemap.get(bubbleId);
+      if (!mapped || !validBubbleIds.has(mapped)) continue;
+      dstLines[idx] = mapped;
+      if (srcOrders[idx]) dstOrders[idx] = srcOrders[idx]!;
+      if (srcCert[idx]) dstCert[idx] = srcCert[idx]!;
+    }
+  }
+
+  // 4. Szenario-Zähler für zusammengeführte Duplikat-Bubbles aufsummieren
+  const bubbleScenarios = raw.bubbleScenarios?.map((s) => {
+    const counts: Record<string, number> = {};
+    for (const [oldId, count] of Object.entries(s.counts)) {
+      const mapped = idRemap.get(oldId);
+      if (!mapped || !validBubbleIds.has(mapped)) continue;
+      const safe = Math.max(0, Math.trunc(Number.isFinite(count) ? count : 0));
+      counts[mapped] = (counts[mapped] ?? 0) + safe;
+    }
+    return { ...s, counts };
+  });
+
+  // 5. Ausschlüsse normalisieren, remappen, bereinigen und deduplizieren
+  const rawExcl = raw.exclusions ?? EMPTY_EXCLUSIONS;
+  const seenLb = new Set<string>();
+  const lineBubblesExcl: LineBubbleExclusion[] = [];
+  for (const e of Array.isArray(rawExcl.lineBubbles) ? rawExcl.lineBubbles : []) {
+    const mapped = idRemap.get(e.bubbleId);
+    if (!mapped || !validBubbleIds.has(mapped)) continue;
+    const orderKey = e.order ? e.order.join('+') : '*';
+    const key = `${e.orientation}:${e.lineIndex}:${mapped}:${orderKey}`;
+    if (seenLb.has(key)) continue;
+    seenLb.add(key);
+    lineBubblesExcl.push({
+      orientation: e.orientation,
+      lineIndex: e.lineIndex,
+      bubbleId: mapped,
+      ...(e.order ? { order: [...e.order] } : {}),
+      certainty: e.certainty ?? 'assumption',
+    });
+  }
+
+  const seenWp = new Set<string>();
+  const wordPlacementsExcl: WordPlacementExclusion[] = [];
+  for (const e of Array.isArray(rawExcl.wordPlacements) ? rawExcl.wordPlacements : []) {
+    if (!validWordIds.has(e.wordId)) continue;
+    const key = `${e.wordId}@${e.row},${e.col}`;
+    if (seenWp.has(key)) continue;
+    seenWp.add(key);
+    wordPlacementsExcl.push({
+      wordId: e.wordId,
+      row: e.row,
+      col: e.col,
+      certainty: e.certainty ?? 'assumption',
+    });
+  }
+
+  return {
+    ...raw,
+    schemaVersion: 2,
+    bubbles,
+    lineBubbles: { H: nextLineBubblesH, V: nextLineBubblesV },
+    lineBubbleOrders: { H: finalOrdersH, V: finalOrdersV },
+    ...(raw.lineBubbleCertainty ? { lineBubbleCertainty: { H: nextCertH, V: nextCertV } } : {}),
+    ...(bubbleScenarios ? { bubbleScenarios } : {}),
+    exclusions: {
+      lineBubbles: lineBubblesExcl,
+      wordPlacements: wordPlacementsExcl,
+    },
+  };
+}
+
 export function deserializeDocument(json: string): PuzzleDocument | null {
   try {
     const raw: unknown = JSON.parse(json);
@@ -857,7 +1281,7 @@ export function deserializeDocument(json: string): PuzzleDocument | null {
     ) {
       return null;
     }
-    return raw as unknown as PuzzleDocument;
+    return migrateDocument(raw as unknown as PuzzleDocument);
   } catch {
     return null;
   }
@@ -865,15 +1289,26 @@ export function deserializeDocument(json: string): PuzzleDocument | null {
 
 export const STORAGE_KEY = 'schweizer-raetsel:v1';
 
-export function loadPersistedDocument(): PuzzleDocument | null {
+export function loadAndMigratePersistedDocument(): {
+  readonly doc: PuzzleDocument;
+  readonly migrated: boolean;
+} | null {
   try {
     if (typeof localStorage === 'undefined') return null;
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
-    return deserializeDocument(raw);
+    const parsedRaw: unknown = JSON.parse(raw);
+    const wasV2 = isObject(parsedRaw) && parsedRaw['schemaVersion'] === 2;
+    const doc = deserializeDocument(raw);
+    if (!doc) return null;
+    return { doc, migrated: !wasV2 };
   } catch {
     return null;
   }
+}
+
+export function loadPersistedDocument(): PuzzleDocument | null {
+  return loadAndMigratePersistedDocument()?.doc ?? null;
 }
 
 export function persistDocument(doc: PuzzleDocument): void {

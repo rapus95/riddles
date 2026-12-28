@@ -2,11 +2,98 @@ import type {
   BubbleMaxInfo,
   BubbleScenario,
   CombinatoricsBubble,
+  Orientation,
   PuzzleSetup,
   ScenarioColumnEval,
   ScenarioInvariant,
   ScenarioMatrixEvaluation,
 } from './types.ts';
+
+const MAX_UNIQUE_PERMUTATIONS = 120;
+
+export function canonicalizeSlots(slots: readonly number[]): readonly number[] {
+  return slots
+    .map((n) => Math.trunc(n))
+    .filter((n) => Number.isFinite(n) && n > 0)
+    .sort((a, b) => b - a);
+}
+
+export function bubbleMultisetKey(
+  orientation: Orientation,
+  slots: readonly number[],
+): string {
+  return `${orientation}:${canonicalizeSlots(slots).join('+')}`;
+}
+
+export function sameMultiset(
+  a: readonly number[],
+  b: readonly number[],
+): boolean {
+  const ca = canonicalizeSlots(a);
+  const cb = canonicalizeSlots(b);
+  if (ca.length !== cb.length) return false;
+  for (let i = 0; i < ca.length; i += 1) {
+    if (ca[i] !== cb[i]) return false;
+  }
+  return true;
+}
+
+export function uniquePermutations(
+  slots: readonly number[],
+): readonly (readonly number[])[] {
+  const canon = canonicalizeSlots(slots);
+  if (canon.length <= 1) return [canon];
+
+  const counts = new Map<number, number>();
+  for (const len of canon) {
+    counts.set(len, (counts.get(len) ?? 0) + 1);
+  }
+  const distinctDesc = Array.from(counts.keys()).sort((a, b) => b - a);
+  const results: (readonly number[])[] = [];
+  const current: number[] = [];
+
+  const backtrack = (): void => {
+    if (results.length >= MAX_UNIQUE_PERMUTATIONS) return;
+    if (current.length === canon.length) {
+      results.push([...current]);
+      return;
+    }
+    for (const val of distinctDesc) {
+      const rem = counts.get(val) ?? 0;
+      if (rem <= 0) continue;
+      counts.set(val, rem - 1);
+      current.push(val);
+      backtrack();
+      current.pop();
+      counts.set(val, rem);
+      if (results.length >= MAX_UNIQUE_PERMUTATIONS) return;
+    }
+  };
+
+  backtrack();
+  return results;
+}
+
+function sameOrder(a: readonly number[], b: readonly number[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+export function nextUniquePermutation(
+  slots: readonly number[],
+  currentOrder: readonly number[],
+  direction: 1 | -1 = 1,
+): readonly number[] {
+  const perms = uniquePermutations(slots);
+  if (perms.length <= 1) return perms[0] ?? canonicalizeSlots(slots);
+  const idx = perms.findIndex((p) => sameOrder(p, currentOrder));
+  if (idx === -1) return perms[0]!;
+  const nextIdx = (idx + direction + perms.length) % perms.length;
+  return perms[nextIdx]!;
+}
 
 function getLengthCounts(
   setup: PuzzleSetup,

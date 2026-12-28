@@ -23,7 +23,7 @@ export type PuzzleSetup = {
   readonly words: readonly WordEntry[];
 };
 
-/** Geordnete Längen-Folge für eine Zeile (H) oder Spalte (V), z. B. [5, 4, 3]. */
+/** Ungeordnete Längen-Multimenge für eine Zeile (H) oder Spalte (V), kanonisch absteigend sortiert, z. B. [5, 5, 4]. */
 export type CombinatoricsBubble = {
   readonly id: string;
   readonly orientation: Orientation;
@@ -59,6 +59,62 @@ export type LineBubbleAssignments = {
 export type LineBubbleCertainties = {
   readonly H: Readonly<Record<number, ClaimCertainty>>;
   readonly V: Readonly<Record<number, ClaimCertainty>>;
+};
+
+/** Zeilen-/spaltenspezifische geordnete Permutation der zugewiesenen Bubble-Multimenge. */
+export type LineBubbleOrders = {
+  readonly H: Readonly<Record<number, readonly number[]>>;
+  readonly V: Readonly<Record<number, readonly number[]>>;
+};
+
+/** UI-agnostischer Ausschluss einer Bubble-Multimenge (oder optional einer konkreten Permutation) von einer Linie. */
+export type LineBubbleExclusion = {
+  readonly orientation: Orientation;
+  readonly lineIndex: number;
+  readonly bubbleId: string;
+  readonly order?: readonly number[];
+  readonly certainty: ClaimCertainty;
+};
+
+/** UI-agnostischer Ausschluss einer Wort-Platzierung an einer konkreten Startzelle. */
+export type WordPlacementExclusion = {
+  readonly wordId: string;
+  readonly row: number;
+  readonly col: number;
+  readonly certainty: ClaimCertainty;
+};
+
+export type PuzzleExclusions = {
+  readonly lineBubbles: readonly LineBubbleExclusion[];
+  readonly wordPlacements: readonly WordPlacementExclusion[];
+};
+
+export type BubbleMultisetLineEval = {
+  readonly bubble: CombinatoricsBubble;
+  readonly validOrders: readonly (readonly number[])[];
+  readonly softOnlyOrders: readonly (readonly number[])[];
+  readonly allOrders: readonly (readonly number[])[];
+  readonly bestOrder: readonly number[];
+  readonly bestConflicts: readonly ConflictItem[];
+  readonly severity: ConflictSeverity;
+};
+
+export type LineBubbleCandidateStatus = {
+  readonly bubble: CombinatoricsBubble;
+  readonly eval: BubbleMultisetLineEval;
+  readonly isAssigned: boolean;
+  readonly exclusion: LineBubbleExclusion | null;
+  readonly isOpen: boolean;
+};
+
+export type LineWorldlineSummary = {
+  readonly orientation: Orientation;
+  readonly lineIndex: number;
+  readonly assignedBubbleId: string | null;
+  readonly assignedOrder: readonly number[] | null;
+  readonly candidates: readonly LineBubbleCandidateStatus[];
+  readonly openCount: number;
+  readonly nakedSingleBubbleId: string | null;
 };
 
 export type BubbleScenario = {
@@ -147,6 +203,7 @@ export type PlacementCandidate = {
   readonly severity: ConflictSeverity;
   readonly isAlreadyPlacedHere: boolean;
   readonly placedCertainty?: ClaimCertainty;
+  readonly exclusion?: WordPlacementExclusion | null;
 };
 
 export type VictoryStatus = {
@@ -174,12 +231,15 @@ export type WordFilter = {
 export type SetupToolMode = 'auto' | 'barrier' | 'letter';
 
 export type PuzzleDocument = {
+  readonly schemaVersion?: number;
   readonly setup: PuzzleSetup;
   readonly bubbles: readonly CombinatoricsBubble[];
   readonly links: readonly WordLink[];
   readonly lineBubbles: LineBubbleAssignments;
+  readonly lineBubbleOrders?: LineBubbleOrders;
   readonly lineBubbleCertainty?: LineBubbleCertainties;
   readonly bubbleScenarios?: readonly BubbleScenario[];
+  readonly exclusions?: PuzzleExclusions;
   readonly placements: readonly PlacedWord[];
 };
 

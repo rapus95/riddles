@@ -82,10 +82,13 @@ export function createEmptySetup(rows = 12, cols = 14): PuzzleSetup {
 
 export function createDocumentFromSetup(setup: PuzzleSetup): PuzzleDocument {
   return {
+    schemaVersion: 2,
     setup,
     bubbles: [],
     links: [],
     lineBubbles: { H: {}, V: {} },
+    lineBubbleOrders: { H: {}, V: {} },
+    exclusions: { lineBubbles: [], wordPlacements: [] },
     placements: [],
   };
 }

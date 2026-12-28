@@ -23,9 +23,6 @@ export type BubblesViewCallbacks = {
   readonly onSelectActiveBubble: (bubbleId: string | null) => void;
   readonly onAppendSlot: (bubbleId: string, length: number) => void;
   readonly onMergeBubbles: (sourceBubbleId: string, targetBubbleId: string) => void;
-  readonly onReorderSlot: (bubbleId: string, fromIdx: number, toIdx: number) => void;
-  readonly onRotateBubble: (bubbleId: string, dir: 1 | -1) => void;
-  readonly onDuplicateBubble: (bubbleId: string) => void;
   readonly onRemoveSlot: (bubbleId: string, slotIndex: number) => void;
   readonly onDeleteBubble: (bubbleId: string) => void;
   readonly onCreateScenario: (orientation: Orientation) => void;
@@ -68,10 +65,8 @@ function renderBubbleCard(
       : bubble.slots
           .map(
             (len, idx) =>
-              `<div class="bubble-slot-chip ${bubble.orientation === 'H' ? 'is-h' : 'is-v'}" data-slot-drag="${esc(bubble.id)}:${idx}" data-slot-drop="${esc(bubble.id)}:${idx}" data-slot-len="${len}">
-                 <button type="button" class="slot-move-btn" data-slot-move="${esc(bubble.id)}:${idx}:-1" ${idx === 0 ? 'disabled' : ''} title="Nach links">‹</button>
+              `<div class="bubble-slot-chip ${bubble.orientation === 'H' ? 'is-h' : 'is-v'}" data-slot-len="${len}">
                  <span class="slot-len-num">${len}</span>
-                 <button type="button" class="slot-move-btn" data-slot-move="${esc(bubble.id)}:${idx}:1" ${idx === bubble.slots.length - 1 ? 'disabled' : ''} title="Nach rechts">›</button>
                  <button type="button" class="slot-del-btn" data-slot-del="${esc(bubble.id)}:${idx}" title="Slot entfernen">×</button>
                </div>${idx < bubble.slots.length - 1 ? '<span class="slot-plus">+</span>' : ''}`,
           )
@@ -120,8 +115,7 @@ function renderBubbleCard(
         <span class="badge badge-max" title="${esc(bottleneckHint)}">max ${maxInfo.maxCount}×${maxInfo.bottleneckLengths.length > 0 ? ` (${maxInfo.bottleneckLengths.join(',')}er)` : ''}</span>
       </div>
       <div class="bubble-actions">
-        <button type="button" class="btn btn-ghost btn-xs" data-bubble-rotate="${esc(bubble.id)}" title="Reihenfolge rotieren">↻</button>
-        <button type="button" class="btn btn-ghost btn-xs" data-bubble-dup="${esc(bubble.id)}" title="Duplizieren">⧉</button>
+        <span class="muted small hide-xs" title="Bubbles sind ungeordnete Multimengen; die Anordnung wird pro Zeile/Spalte in 4. Placement gewählt.">Multimenge</span>
         <button type="button" class="btn btn-ghost btn-xs danger-text" data-bubble-del="${esc(bubble.id)}" title="Löschen">🗑</button>
       </div>
     </div>
@@ -401,6 +395,7 @@ export function renderBubblesView(
       </div>
 
       <div class="bubbles-list">${bubblesHtml}</div>
+      <p class="muted small multiset-hint">Bubbles sind ungeordnete Multimengen (z. B. <code>5+5+4</code> = <code>4+5+5</code>). Die Reihenfolge wählst du pro Zeile/Spalte in <strong>4. Placement</strong>.</p>
     </section>
 
     ${renderMatrixSection(state, orient)}
@@ -609,18 +604,6 @@ export function renderBubblesView(
     });
   });
 
-  container.querySelectorAll<HTMLButtonElement>('[data-bubble-rotate]').forEach((btn) => {
-    btn.addEventListener('click', (ev) => {
-      ev.stopPropagation();
-      cb.onRotateBubble(btn.dataset['bubbleRotate']!, 1);
-    });
-  });
-  container.querySelectorAll<HTMLButtonElement>('[data-bubble-dup]').forEach((btn) => {
-    btn.addEventListener('click', (ev) => {
-      ev.stopPropagation();
-      cb.onDuplicateBubble(btn.dataset['bubbleDup']!);
-    });
-  });
   container.querySelectorAll<HTMLButtonElement>('[data-bubble-del]').forEach((btn) => {
     btn.addEventListener('click', (ev) => {
       ev.stopPropagation();
@@ -628,39 +611,11 @@ export function renderBubblesView(
     });
   });
 
-  container.querySelectorAll<HTMLButtonElement>('[data-slot-move]').forEach((btn) => {
-    btn.addEventListener('click', (ev) => {
-      ev.stopPropagation();
-      const [bId, idxStr, dirStr] = (btn.dataset['slotMove'] ?? '').split(':');
-      if (bId) cb.onReorderSlot(bId, Number(idxStr), Number(idxStr) + Number(dirStr));
-    });
-  });
   container.querySelectorAll<HTMLButtonElement>('[data-slot-del]').forEach((btn) => {
     btn.addEventListener('click', (ev) => {
       ev.stopPropagation();
       const [bId, idxStr] = (btn.dataset['slotDel'] ?? '').split(':');
       if (bId) cb.onRemoveSlot(bId, Number(idxStr));
     });
-  });
-
-  container.querySelectorAll<HTMLElement>('[data-slot-drag]').forEach((slotEl) => {
-    const [bId, idxStr] = (slotEl.dataset['slotDrag'] ?? '').split(':');
-    const slotIndex = Number(idxStr);
-    const len = Number(slotEl.dataset['slotLen'] ?? '0');
-    if (!bId) return;
-    bindPointerDrag(
-      slotEl,
-      { kind: 'bubble-slot', bubbleId: bId, slotIndex, length: len, label: `${len}er Slot` },
-      '[data-slot-drop]',
-      {
-        onDrop: (payload, target) => {
-          if (!target || payload.kind !== 'bubble-slot') return;
-          const [tBid, tIdxStr] = (target.dataset['slotDrop'] ?? '').split(':');
-          if (tBid === payload.bubbleId) {
-            cb.onReorderSlot(payload.bubbleId, payload.slotIndex, Number(tIdxStr));
-          }
-        },
-      },
-    );
   });
 }
