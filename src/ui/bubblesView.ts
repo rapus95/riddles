@@ -17,6 +17,7 @@ import { esc } from './esc.ts';
 import { renderWordGlyph } from './wordTile.ts';
 
 export type BubblesViewCallbacks = {
+  readonly onSetOrientation: (orientation: Orientation) => void;
   readonly onUpdateFilter: (patch: Partial<WordFilter>) => void;
   readonly onCreateBubble: (orientation: Orientation, initialSlots: readonly number[]) => void;
   readonly onSelectActiveBubble: (bubbleId: string | null) => void;
@@ -35,8 +36,6 @@ export type BubblesViewCallbacks = {
   readonly onNotify: (msg: string) => void;
   readonly onGoCrosses: () => void;
 };
-
-let activeMatrixOrient: Orientation = 'H';
 
 function renderBubbleCard(
   bubble: CombinatoricsBubble,
@@ -162,10 +161,7 @@ function renderMatrixSection(state: StoreState, orient: Orientation): string {
     return `<section class="card matrix-card">
       <div class="card-head">
         <h2>Kombinatorik-Matrix</h2>
-        <div class="tool-pills">
-          <button type="button" class="pill-btn ${orient === 'H' ? 'is-active' : ''}" data-matrix-orient="H">Horizontal</button>
-          <button type="button" class="pill-btn ${orient === 'V' ? 'is-active' : ''}" data-matrix-orient="V">Vertikal</button>
-        </div>
+        <span class="orient-badge ${orient === 'H' ? 'is-h' : 'is-v'}">${orient === 'H' ? `Horizontal · ${doc.setup.rows} Z` : `Vertikal · ${doc.setup.cols} S`}</span>
       </div>
       <p class="muted small">Erstelle oben zuerst mindestens eine ${orient === 'H' ? 'horizontale' : 'vertikale'} Bubble (z. B. <code>5+5+4</code>), um die Kombinatorik-Tabelle zu füllen.</p>
     </section>`;
@@ -301,10 +297,7 @@ function renderMatrixSection(state: StoreState, orient: Orientation): string {
   return `<section class="card matrix-card">
     <div class="card-head">
       <h2>Kombinatorik-Matrix</h2>
-      <div class="tool-pills">
-        <button type="button" class="pill-btn ${orient === 'H' ? 'is-active' : ''}" data-matrix-orient="H">Horizontal (${doc.setup.rows} Z)</button>
-        <button type="button" class="pill-btn ${orient === 'V' ? 'is-active' : ''}" data-matrix-orient="V">Vertikal (${doc.setup.cols} S)</button>
-      </div>
+      <span class="orient-badge ${orient === 'H' ? 'is-h' : 'is-v'}">${orient === 'H' ? `Horizontal · ${doc.setup.rows} Z` : `Vertikal · ${doc.setup.cols} S`}</span>
     </div>
 
     <div class="scenario-tabs-bar">
@@ -328,7 +321,8 @@ export function renderBubblesView(
   state: StoreState,
   cb: BubblesViewCallbacks,
 ): void {
-  const { doc, filter, activeBubbleId } = state;
+  const { doc, filter, activeBubbleId, bubblesOrientation } = state;
+  const orient = bubblesOrientation;
   const linkedIds = new Set<string>();
   for (const l of doc.links) {
     linkedIds.add(l.hWordId);
@@ -336,26 +330,33 @@ export function renderBubblesView(
   }
   const placedIds = new Set(doc.placements.map((p) => p.wordId));
 
-  const buildLengthCounts = (orient: Orientation): readonly (readonly [number, number])[] => {
+  const buildLengthCounts = (o: Orientation): readonly (readonly [number, number])[] => {
     const counts = new Map<number, number>();
     for (const w of doc.setup.words) {
-      if (w.orientation !== orient) continue;
+      if (w.orientation !== o) continue;
       counts.set(w.length, (counts.get(w.length) ?? 0) + 1);
     }
     return Array.from(counts.entries()).sort((a, b) => a[0] - b[0]);
   };
-  const hLengths = buildLengthCounts('H');
-  const vLengths = buildLengthCounts('V');
+  const activeLengths = buildLengthCounts(orient);
+  const targetLineLen = orient === 'H' ? doc.setup.cols : doc.setup.rows;
+  const orientBubbles = doc.bubbles.filter((b) => b.orientation === orient);
+  const hBubbleCount = doc.bubbles.filter((b) => b.orientation === 'H').length;
+  const vBubbleCount = doc.bubbles.filter((b) => b.orientation === 'V').length;
+  const hasExactFor = (o: Orientation): boolean =>
+    (doc.bubbleScenarios ?? []).some(
+      (s) => s.orientation === o && evaluateBubbleScenario(doc.setup, doc.bubbles, s).isExact,
+    );
 
   const bubblesHtml =
-    doc.bubbles.length === 0
-      ? `<p class="muted small">Noch keine Bubbles. Ziehe zwei gleichgerichtete Längengruppen aufeinander oder auf <strong>+ Neue H/V-Bubble</strong>.</p>`
-      : doc.bubbles
+    orientBubbles.length === 0
+      ? `<p class="muted small">Noch keine ${orient === 'H' ? 'horizontalen' : 'vertikalen'} Bubbles. Ziehe zwei Längengruppen aufeinander oder auf <strong>+ Neue ${orient}-Bubble</strong>.</p>`
+      : orientBubbles
           .map((b) =>
             renderBubbleCard(
               b,
               b.id === activeBubbleId,
-              b.orientation === 'H' ? doc.setup.cols : doc.setup.rows,
+              targetLineLen,
               state,
               linkedIds,
               placedIds,
@@ -364,9 +365,22 @@ export function renderBubblesView(
           .join('');
 
   container.innerHTML = `<div class="bubbles-shell">
+    <div class="orient-switcher" role="tablist" aria-label="Bubble-Richtung">
+      <button type="button" role="tab" aria-selected="${orient === 'H'}" class="orient-tab is-h ${orient === 'H' ? 'is-active' : ''}" data-bubbles-orient="H">
+        <span>Horizontal</span>
+        <span class="orient-tab-meta">${doc.setup.rows} Z · Σ=${doc.setup.cols} (${hBubbleCount}B)</span>
+        ${hasExactFor('H') ? '<span class="orient-tab-ok" title="Exakte Option vorhanden">✓</span>' : ''}
+      </button>
+      <button type="button" role="tab" aria-selected="${orient === 'V'}" class="orient-tab is-v ${orient === 'V' ? 'is-active' : ''}" data-bubbles-orient="V">
+        <span>Vertikal</span>
+        <span class="orient-tab-meta">${doc.setup.cols} S · Σ=${doc.setup.rows} (${vBubbleCount}B)</span>
+        ${hasExactFor('V') ? '<span class="orient-tab-ok" title="Exakte Option vorhanden">✓</span>' : ''}
+      </button>
+    </div>
+
     <section class="card">
       <div class="card-head">
-        <h2>2. Kombinatorik-Bubbles</h2>
+        <h2>2. ${orient === 'H' ? 'Horizontale' : 'Vertikale'} Bubbles</h2>
         <div class="status-pills">
           <input type="text" id="bubbles-pattern-input" class="pattern-input-sm" placeholder="Wörter filtern (z. B. ?A?)" value="${esc(filter.pattern)}" />
           <button type="button" class="btn btn-accent btn-sm" id="bubbles-next-btn">3. Wortkreuze →</button>
@@ -375,32 +389,28 @@ export function renderBubblesView(
 
       <div class="length-catalog">
         <div class="catalog-row">
-          <span class="orient-badge is-h">H</span>
-          ${hLengths
+          <span class="orient-badge ${orient === 'H' ? 'is-h' : 'is-v'}">${orient}</span>
+          ${activeLengths
             .map(
               ([len, cnt]) =>
-                `<div class="len-drag-chip is-h" data-len-drag="H:${len}" data-primary-drop="H:${len}" data-bubble-orient="H" title="Auf andere H-Primary, H-Bubble oder + Neue H-Bubble ziehen">${len}er · ${cnt}</div>`,
+                `<div class="len-drag-chip ${orient === 'H' ? 'is-h' : 'is-v'}" data-len-drag="${orient}:${len}" data-primary-drop="${orient}:${len}" data-bubble-orient="${orient}" title="Auf andere ${orient}-Primary, ${orient}-Bubble oder + Neue ${orient}-Bubble ziehen">${len}er · ${cnt}</div>`,
             )
             .join('')}
-          <button type="button" class="new-bubble-drop is-h" data-new-bubble-drop="H" data-bubble-orient="H" id="new-bubble-h">+ Neue H-Bubble (Σ=${doc.setup.cols})</button>
-        </div>
-        <div class="catalog-row">
-          <span class="orient-badge is-v">V</span>
-          ${vLengths
-            .map(
-              ([len, cnt]) =>
-                `<div class="len-drag-chip is-v" data-len-drag="V:${len}" data-primary-drop="V:${len}" data-bubble-orient="V" title="Auf andere V-Primary, V-Bubble oder + Neue V-Bubble ziehen">${len}er · ${cnt}</div>`,
-            )
-            .join('')}
-          <button type="button" class="new-bubble-drop is-v" data-new-bubble-drop="V" data-bubble-orient="V" id="new-bubble-v">+ Neue V-Bubble (Σ=${doc.setup.rows})</button>
+          <button type="button" class="new-bubble-drop ${orient === 'H' ? 'is-h' : 'is-v'}" data-new-bubble-drop="${orient}" data-bubble-orient="${orient}" id="new-bubble-${orient.toLowerCase()}">+ Neue ${orient}-Bubble (Σ=${targetLineLen})</button>
         </div>
       </div>
 
       <div class="bubbles-list">${bubblesHtml}</div>
     </section>
 
-    ${renderMatrixSection(state, activeMatrixOrient)}
+    ${renderMatrixSection(state, orient)}
   </div>`;
+
+  container.querySelectorAll<HTMLButtonElement>('[data-bubbles-orient]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      cb.onSetOrientation(btn.dataset['bubblesOrient'] as Orientation);
+    });
+  });
 
   const patternInput = container.querySelector<HTMLInputElement>('#bubbles-pattern-input');
   patternInput?.addEventListener('input', () => {
@@ -414,16 +424,9 @@ export function renderBubblesView(
   });
 
   container.querySelector('#bubbles-next-btn')?.addEventListener('click', cb.onGoCrosses);
-  container.querySelector('#new-bubble-h')?.addEventListener('click', () => cb.onCreateBubble('H', []));
-  container.querySelector('#new-bubble-v')?.addEventListener('click', () => cb.onCreateBubble('V', []));
+  container.querySelector(`#new-bubble-${orient.toLowerCase()}`)?.addEventListener('click', () => cb.onCreateBubble(orient, []));
 
   // Bubble-Matrix Events
-  container.querySelectorAll<HTMLButtonElement>('[data-matrix-orient]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      activeMatrixOrient = btn.dataset['matrixOrient'] as Orientation;
-      renderBubblesView(container, state, cb);
-    });
-  });
   container.querySelectorAll<HTMLButtonElement>('[data-create-scenario]').forEach((btn) => {
     btn.addEventListener('click', () => cb.onCreateScenario(btn.dataset['createScenario'] as Orientation));
   });

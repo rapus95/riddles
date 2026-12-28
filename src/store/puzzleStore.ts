@@ -47,6 +47,7 @@ export type StoreState = {
   readonly cellCharPosV: number | null;
   readonly activeScenarioIdH: string | null;
   readonly activeScenarioIdV: string | null;
+  readonly bubblesOrientation: Orientation;
   readonly notice: string | null;
 };
 
@@ -101,6 +102,7 @@ export function createInitialStore(setup?: PuzzleSetup): StoreState {
     cellCharPosV: null,
     activeScenarioIdH: null,
     activeScenarioIdV: null,
+    bubblesOrientation: 'H',
     notice: null,
   };
 }
@@ -333,6 +335,14 @@ export function setCellCharPos(
   return orientation === 'H'
     ? { ...state, cellCharPosH: charPos }
     : { ...state, cellCharPosV: charPos };
+}
+
+export function setBubblesOrientation(
+  state: StoreState,
+  orientation: Orientation,
+): StoreState {
+  if (state.bubblesOrientation === orientation) return state;
+  return { ...state, bubblesOrientation: orientation };
 }
 
 export function openAlignDialog(

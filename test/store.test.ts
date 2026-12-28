@@ -30,6 +30,7 @@ import {
   restoreBranch,
   rotateBubbleSlots,
   serializeDocument,
+  setBubblesOrientation,
   setCellCharPos,
   setClaimMode,
   setFixedLetter,
@@ -280,5 +281,14 @@ describe('puzzleStore lifecycle', () => {
     expect(s.verticalWordLayout).toBe(true);
     s = setCellCharPos(s, 'H', 3);
     expect(s.cellCharPosH).toBe(3);
+  });
+
+  it('switches bubblesOrientation independently between H and V', () => {
+    let s = createInitialStore(createPreset168());
+    expect(s.bubblesOrientation).toBe('H');
+    s = setBubblesOrientation(s, 'V');
+    expect(s.bubblesOrientation).toBe('V');
+    s = setBubblesOrientation(s, 'H');
+    expect(s.bubblesOrientation).toBe('H');
   });
 });

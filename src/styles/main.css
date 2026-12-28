@@ -2736,6 +2736,75 @@ textarea:focus {
   color: #fecaca;
 }
 
+/* Bubbles Top-Level Orientation Switcher */
+.orient-switcher {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.orient-tab {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 44px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1.5px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 0.88rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+}
+
+.orient-tab:hover {
+  color: var(--text);
+  border-color: #64748b;
+}
+
+.orient-tab.is-h.is-active {
+  background: var(--h-bg);
+  border-color: var(--h-color);
+  color: #e0f2fe;
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.35);
+}
+
+.orient-tab.is-v.is-active {
+  background: var(--v-bg);
+  border-color: var(--v-color);
+  color: #fef3c7;
+  box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.35);
+}
+
+.orient-tab-meta {
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 600;
+  opacity: 0.82;
+}
+
+.orient-tab-ok {
+  color: #86efac;
+  font-weight: 900;
+}
+
+@media (max-width: 640px) {
+  .orient-tab {
+    padding: 8px 6px;
+    font-size: 0.8rem;
+    gap: 4px;
+  }
+
+  .orient-tab-meta {
+    font-size: 0.68rem;
+  }
+}
+
 /* Toast Notice */
 .notice-bar {
   position: fixed;

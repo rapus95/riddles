@@ -37,6 +37,7 @@ import {
   serializeDocument,
   setActiveBubbleId,
   setActiveScenario,
+  setBubblesOrientation,
   setCellCharPos,
   setClaimMode,
   setFilter,
@@ -253,6 +254,7 @@ export function mountApp(root: HTMLElement): void {
         });
       } else if (state.step === 'bubbles') {
         renderBubblesView(main, state, {
+          onSetOrientation: (orient) => update(setBubblesOrientation(state, orient), false),
           onUpdateFilter: (patch) => update(setFilter(state, patch), false),
           onCreateBubble: (orient, slots) => update(createBubble(state, orient, slots)),
           onSelectActiveBubble: (id) => update(setActiveBubbleId(state, id), false),
