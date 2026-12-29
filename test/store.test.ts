@@ -48,6 +48,7 @@ import {
   toggleLineBubbleExclusion,
   toggleLineBubbleOrderExclusion,
   toggleOrientationFacet,
+  togglePinnedSlot,
   toggleVBarrier,
   toggleWordPlacementExclusion,
   undo,
@@ -316,6 +317,36 @@ describe('puzzleStore lifecycle', () => {
     expect(s.activeOrientation).toBe('V');
     s = toggleOrientationFacet(s, 'V');
     expect(s.activeOrientation).toBe('both');
+  });
+
+  it('toggles, replaces overlapping, unpins, and persists pinnedSlots', () => {
+    let s = createInitialStore(createPreset168());
+    s = setClaimMode(s, 'fact');
+    s = togglePinnedSlot(s, 'H', 4, 0, 5);
+    expect(s.doc.pinnedSlots).toEqual([
+      { orientation: 'H', lineIndex: 4, start: 0, length: 5, certainty: 'fact' },
+    ]);
+
+    // Overlapping pin replaces old pin
+    s = setClaimMode(s, 'assumption');
+    s = togglePinnedSlot(s, 'H', 4, 0, 4);
+    expect(s.doc.pinnedSlots).toEqual([
+      { orientation: 'H', lineIndex: 4, start: 0, length: 4, certainty: 'assumption' },
+    ]);
+
+    // Non-overlapping pin coexists
+    s = togglePinnedSlot(s, 'H', 4, 5, 5);
+    expect(s.doc.pinnedSlots).toHaveLength(2);
+
+    // Roundtrip serialization preserves pinnedSlots
+    const parsed = deserializeDocument(serializeDocument(s.doc));
+    expect(parsed?.pinnedSlots).toHaveLength(2);
+
+    // Toggling identical pin removes it
+    s = togglePinnedSlot(s, 'H', 4, 0, 4);
+    expect(s.doc.pinnedSlots).toEqual([
+      { orientation: 'H', lineIndex: 4, start: 5, length: 5, certainty: 'assumption' },
+    ]);
   });
 
   it('manages additive line-bubble and word-placement exclusions with undo and branch support', () => {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   checkVictory,
+  computeGridPencilMarks,
   evaluateBubbleMultisetOnLine,
   evaluateBubbleOnLine,
   evaluateGridState,
@@ -8,7 +9,7 @@ import {
   getActiveSlotCells,
   getCellSlotOptions,
 } from '../src/model/conflicts.ts';
-import { summarizeLineWorldlines } from '../src/model/exclusions.ts';
+import { getLinePinnableSlots, summarizeLineWorldlines } from '../src/model/exclusions.ts';
 import {
   createDocumentFromSetup,
   createMiniDemo,
@@ -375,7 +376,7 @@ describe('multiset evaluation, per-line orders, and worldline exclusions', () =>
     expect(c554All.effectiveExclusionCertainty).toBe('fact');
     expect(s2.openCount).toBe(2);
 
-    // Exclude 6+4+4 wholly -> 7+7 becomes naked single
+    // Exclude 6+4+4 wholly -> 7+7 becomes naked single (only 1 permutation)
     const doc3: PuzzleDocument = {
       ...doc2,
       exclusions: {
@@ -388,7 +389,134 @@ describe('multiset evaluation, per-line orders, and worldline exclusions', () =>
     };
     const s3 = summarizeLineWorldlines(doc3, 'H', 2);
     expect(s3.openCount).toBe(1);
+    expect(s3.openPermutationCount).toBe(1);
+    expect(s3.soleOpenBubbleId).toBe('b77');
     expect(s3.nakedSingleBubbleId).toBe('b77');
+    expect(s3.nakedSingleOrder).toEqual([7, 7]);
+  });
+
+  it('requires exactly 1 open permutation for nakedSingleBubbleId (Z5 case with 2 open permutations)', () => {
+    const base = createDocumentFromSetup(createPreset168());
+    const bubbles: readonly CombinatoricsBubble[] = [
+      { id: 'b554', orientation: 'H', slots: [5, 5, 4] },
+      { id: 'b644', orientation: 'H', slots: [6, 4, 4] },
+      { id: 'b77', orientation: 'H', slots: [7, 7] },
+    ];
+    // Z5 (row 4) has hBarrier at 4,4 -> valid orders for 5+5+4 are [5,5,4] and [5,4,5]; 6+4+4 & 7+7 are blocked
+    const doc: PuzzleDocument = { ...base, bubbles };
+    const s = summarizeLineWorldlines(doc, 'H', 4);
+    expect(s.openCount).toBe(1);
+    expect(s.openPermutationCount).toBe(2);
+    expect(s.soleOpenBubbleId).toBe('b554');
+    expect(s.nakedSingleBubbleId).toBeNull();
+    expect(s.nakedSingleOrder).toBeNull();
+
+    // Pinnable slots: 5er at S1-S5 is guaranteed in ALL open permutations!
+    const pinnable = getLinePinnableSlots(doc, 'H', 4, 1);
+    const left5 = pinnable.find((p) => p.start === 0 && p.length === 5);
+    expect(left5).toBeDefined();
+    expect(left5?.inAllOpenPerms).toBe(true);
+
+    // Excluding [5,4,5] leaves only [5,5,4] -> now truly 1!
+    const docOnePerm: PuzzleDocument = {
+      ...doc,
+      exclusions: {
+        lineBubbles: [
+          { orientation: 'H', lineIndex: 4, bubbleId: 'b554', order: [5, 4, 5], certainty: 'fact' },
+        ],
+        wordPlacements: [],
+      },
+    };
+    const sOne = summarizeLineWorldlines(docOnePerm, 'H', 4);
+    expect(sOne.openPermutationCount).toBe(1);
+    expect(sOne.nakedSingleBubbleId).toBe('b554');
+    expect(sOne.nakedSingleOrder).toEqual([5, 5, 4]);
+  });
+
+  it('filters slots, highlights cells, and checks conflicts for pinnedSlots', () => {
+    const base = createDocumentFromSetup(createPreset168());
+    const b644: CombinatoricsBubble = { id: 'b644', orientation: 'H', slots: [6, 4, 4] };
+    const b554: CombinatoricsBubble = { id: 'b554', orientation: 'H', slots: [5, 5, 4] };
+    const doc: PuzzleDocument = {
+      ...base,
+      bubbles: [b644, b554],
+      pinnedSlots: [{ orientation: 'H', lineIndex: 4, start: 0, length: 5, certainty: 'fact' }],
+    };
+
+    // Incompatible bubble flagged hard
+    const conflicts644 = evaluateBubbleOnLine(doc, b644, 'H', 4, [6, 4, 4]);
+    expect(conflicts644.some((c) => c.kind === 'bubble_slot_mismatch' && c.severity === 'hard')).toBe(true);
+    // Compatible bubble clean
+    const conflicts554 = evaluateBubbleOnLine(doc, b554, 'H', 4, [5, 5, 4]);
+    expect(conflicts554.some((c) => c.kind === 'bubble_slot_mismatch')).toBe(false);
+
+    // Highlight active slot cells for pinned slot
+    const active = getActiveSlotCells(doc, [4, 2], 'H');
+    expect(active.size).toBe(5);
+    expect(active.has('4,0')).toBe(true);
+    expect(active.has('4,4')).toBe(true);
+
+    // Candidate options filter to 5-letter H words at startCol=0
+    const opts = getCellSlotOptions(doc, 4, 2, 'H');
+    expect(opts.bubble).toBeNull();
+    expect(opts.slotLength).toBe(5);
+    expect(opts.slotStart).toBe(0);
+    expect(opts.candidates.every((c) => c.word.length === 5 && c.startCol === 0)).toBe(true);
+
+    // Overlapping wrong-length word triggers conflict
+    const docBadWord: PuzzleDocument = {
+      ...doc,
+      placements: [{ wordId: 'H:ARNO', row: 4, col: 0, certainty: 'assumption' }],
+    };
+    expect(
+      evaluateGridState(docBadWord).conflicts.some((c) => c.kind === 'bubble_slot_mismatch'),
+    ).toBe(true);
+  });
+
+  it('computes 4-corner pencil marks only for open sections with 1..4 compatible words', () => {
+    const base = createDocumentFromSetup(createPreset168());
+    // Preset #168 has ONLY 2 seven-letter H words (EINLASS, SEMINAR) and 13 four-letter H words
+    const b77: CombinatoricsBubble = { id: 'b77', orientation: 'H', slots: [7, 7] };
+    const b444: CombinatoricsBubble = { id: 'b444', orientation: 'H', slots: [4, 4, 4] };
+    const doc: PuzzleDocument = {
+      ...base,
+      bubbles: [b77, b444],
+      lineBubbles: { H: { 2: 'b77' }, V: {} },
+      lineBubbleOrders: { H: { 2: [7, 7] }, V: {} },
+      pinnedSlots: [{ orientation: 'H', lineIndex: 5, start: 0, length: 4, certainty: 'assumption' }],
+    };
+
+    const marks = computeGridPencilMarks(doc, 'H');
+    // 7er section on Z3 S1-S7 has 2 words: EINLASS, SEMINAR
+    const m0 = marks.get('2,0');
+    expect(m0).toBeDefined();
+    expect(m0?.wordCount).toBe(2);
+    expect(m0?.words).toEqual(['EINLASS', 'SEMINAR']);
+    expect(m0?.letters).toEqual(['E', 'S', null, null]);
+    expect(marks.get('2,6')?.letters).toEqual(['S', 'R', null, null]);
+
+    // 4er pinned section has > 4 words -> no pencil marks
+    expect(marks.get('5,0')).toBeUndefined();
+
+    // Respects facet 'V'
+    expect(computeGridPencilMarks(doc, 'V').size).toBe(0);
+
+    // Excluding EINLASS leaves only SEMINAR (wordCount=1)
+    const docExcl: PuzzleDocument = {
+      ...doc,
+      exclusions: {
+        lineBubbles: [],
+        wordPlacements: [{ wordId: 'H:EINLASS', row: 2, col: 0, certainty: 'fact' }],
+      },
+    };
+    expect(computeGridPencilMarks(docExcl, 'H').get('2,0')?.words).toEqual(['SEMINAR']);
+
+    // Placing SEMINAR clears pencil marks for that section
+    const docPlaced: PuzzleDocument = {
+      ...doc,
+      placements: [{ wordId: 'H:SEMINAR', row: 2, col: 0, certainty: 'fact' }],
+    };
+    expect(computeGridPencilMarks(docPlaced, 'H').get('2,0')).toBeUndefined();
   });
 
   it('couples getActiveSlotCells strictly to the active OrientationFacet', () => {

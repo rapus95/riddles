@@ -1,5 +1,6 @@
 import { uniquePermutations } from '../model/combinatorics.ts';
 import {
+  computeGridPencilMarks,
   evaluateBubbleOnLine,
   evaluateGridState,
   getActiveSlotCells,
@@ -33,6 +34,12 @@ export type GridRenderOptions = {
   readonly onLineHeaderClick?: (orientation: Orientation, index: number) => void;
   readonly onClearLineBubble?: (orientation: Orientation, index: number) => void;
   readonly onCycleLineBubbleOrder?: (orientation: Orientation, index: number) => void;
+  readonly onTogglePinnedSlot?: (
+    orientation: Orientation,
+    lineIndex: number,
+    start: number,
+    length: number,
+  ) => void;
   readonly onStartWordDrag?: (
     cellEl: HTMLElement,
     wordId: string,
@@ -55,6 +62,8 @@ export function renderGridCanvas(
 
   const bubbleVDividers = new Set<CellKey>();
   const bubbleHDividers = new Set<CellKey>();
+  const pinVDividers = new Set<CellKey>();
+  const pinHDividers = new Set<CellKey>();
   const hBubbleByRow = new Map<
     number,
     {
@@ -107,6 +116,24 @@ export function renderGridCanvas(
       for (let i = 0; i < slots.length - 1; i += 1) {
         const end = slots[i]!.end;
         if (end < rows - 1) bubbleHDividers.add(cellKey(end, c));
+      }
+    }
+    for (const pin of doc.pinnedSlots ?? []) {
+      const end = pin.start + pin.length - 1;
+      if (pin.orientation === 'H') {
+        if (pin.start > 0 && pin.start - 1 < cols - 1) {
+          pinVDividers.add(cellKey(pin.lineIndex, pin.start - 1));
+        }
+        if (end < cols - 1) {
+          pinVDividers.add(cellKey(pin.lineIndex, end));
+        }
+      } else {
+        if (pin.start > 0 && pin.start - 1 < rows - 1) {
+          pinHDividers.add(cellKey(pin.start - 1, pin.lineIndex));
+        }
+        if (end < rows - 1) {
+          pinHDividers.add(cellKey(end, pin.lineIndex));
+        }
       }
     }
   }
@@ -208,19 +235,42 @@ export function renderGridCanvas(
       ? getActiveSlotCells(doc, options.selectedCell, options.orientationFacet ?? 'both')
       : new Set<CellKey>();
 
+  const pencilMarks =
+    options.mode === 'placement'
+      ? computeGridPencilMarks(doc, options.orientationFacet ?? 'both', options.selectedCell)
+      : new Map();
+
   const renderWorldlineBadge = (orient: Orientation, idx: number, totalCount: number): string => {
     if (options.mode !== 'placement' || totalCount === 0) return '';
     const summary = summarizeLineWorldlines(doc, orient, idx);
-    if (summary.openCount === 1) {
-      return `<span class="line-worldline-badge is-naked" title="Naked Single: nur 1 offene Bubble übrig">1!</span>`;
+    if (summary.openPermutationCount === 0) {
+      return `<span class="line-worldline-badge is-dead" title="Widerspruch: 0 offene Permutationen">0!</span>`;
     }
-    if (summary.openCount === 0) {
-      return `<span class="line-worldline-badge is-dead" title="Widerspruch: 0 offene Bubbles">0!</span>`;
+    if (summary.openPermutationCount === 1) {
+      return `<span class="line-worldline-badge is-naked" title="Naked Single: nur 1 offene Permutation übrig">1!</span>`;
+    }
+    if (summary.openCount === 1 && summary.openPermutationCount > 1) {
+      return `<span class="line-worldline-badge is-narrowed" title="1 Bubble-Set, noch ${summary.openPermutationCount} Permutationen offen">${summary.openPermutationCount}p</span>`;
     }
     if (summary.openCount < totalCount) {
       return `<span class="line-worldline-badge is-narrowed" title="${summary.openCount} von ${totalCount} Bubbles offen">${summary.openCount}?</span>`;
     }
     return '';
+  };
+
+  const renderPinChips = (orient: Orientation, idx: number): string => {
+    if (options.mode !== 'placement') return '';
+    const pins = (doc.pinnedSlots ?? [])
+      .filter((p) => p.orientation === orient && p.lineIndex === idx)
+      .sort((a, b) => a.start - b.start);
+    if (pins.length === 0) return '';
+    const axis = orient === 'H' ? 'S' : 'Z';
+    return pins
+      .map(
+        (pin) =>
+          `<button type="button" class="header-pin-chip ${orient === 'H' ? 'is-h' : 'is-v'}" data-unpin-slot="${orient}:${idx}:${pin.start}:${pin.length}" title="Gepinnter ${pin.length}er-Slot (${axis}${pin.start + 1}–${axis}${pin.start + pin.length}) lösen">📌${pin.length}×</button>`,
+      )
+      .join('');
   };
 
   const headColWidth = options.mode === 'placement' ? '68px' : '30px';
@@ -242,7 +292,7 @@ export function renderGridCanvas(
            ${bInfo.canCycle ? `<button type="button" class="chip-mini-btn" data-cycle-line="V:${c}" title="Anordnung nur für Spalte ${c + 1} wechseln">↻</button>` : ''}
            <button type="button" class="chip-mini-btn" data-clear-line="V:${c}" title="Bubble entfernen">×</button>
          </span>`
-      : renderWorldlineBadge('V', c, vBubbleCount);
+      : `${renderWorldlineBadge('V', c, vBubbleCount)}${renderPinChips('V', c)}`;
     return `<div class="grid-col-head ${hl} ${conflictCls}" data-line-drop="V:${c}" data-line-head="V:${c}">
       <span class="head-idx">S${c + 1}</span>
       ${bubbleHtml}
@@ -271,7 +321,7 @@ export function renderGridCanvas(
                ${bInfo.canCycle ? `<button type="button" class="chip-mini-btn" data-cycle-line="H:${r}" title="Anordnung nur für Zeile ${r + 1} wechseln">↻</button>` : ''}
                <button type="button" class="chip-mini-btn" data-clear-line="H:${r}" title="Bubble entfernen">×</button>
              </span>`
-          : renderWorldlineBadge('H', r, hBubbleCount)
+          : `${renderWorldlineBadge('H', r, hBubbleCount)}${renderPinChips('H', r)}`
       }
     </div>`;
 
@@ -306,10 +356,12 @@ export function renderGridCanvas(
 
       if (hBarrierSet.has(k)) classes.push('barrier-r');
       else if (wordEndV.has(k)) classes.push('word-end-r');
+      else if (pinVDividers.has(k)) classes.push('pin-div-r');
       else if (bubbleVDividers.has(k)) classes.push('slot-div-r');
 
       if (vBarrierSet.has(k)) classes.push('barrier-b');
       else if (wordEndH.has(k)) classes.push('word-end-b');
+      else if (pinHDividers.has(k)) classes.push('pin-div-b');
       else if (bubbleHDividers.has(k)) classes.push('slot-div-b');
 
       if (options.highlightLine) {
@@ -338,9 +390,18 @@ export function renderGridCanvas(
 
       const conflictDot = hasConflict ? `<span class="cell-conflict-dot" title="Konflikt">!</span>` : '';
       const btDot = !hasConflict && cert === 'backtracking' ? `<span class="cell-bt-dot" title="Backtracking">⚑</span>` : '';
+      const pMark = !displayLetter ? pencilMarks.get(k) : undefined;
+      const pencilHtml = pMark
+        ? `<div class="cell-pencil-grid ${pMark.orientation === 'H' ? 'is-h' : 'is-v'} ${pMark.wordCount === 1 ? 'is-pencil-single' : ''}" title="${esc(pMark.tooltip)}">
+             <span class="pencil-ch is-tl">${esc(pMark.letters[0] ?? '')}</span>
+             <span class="pencil-ch is-tr">${esc(pMark.letters[1] ?? '')}</span>
+             <span class="pencil-ch is-bl">${esc(pMark.letters[2] ?? '')}</span>
+             <span class="pencil-ch is-br">${esc(pMark.letters[3] ?? '')}</span>
+           </div>`
+        : '';
 
       return `<div class="${classes.join(' ')}" data-cell="${r},${c}" data-cell-drop="${r},${c}" data-line-drop-row="${r}" data-line-drop-col="${c}" ${wordAttr}>
-        <span class="cell-letter">${esc(displayLetter)}</span>
+        ${displayLetter ? `<span class="cell-letter">${esc(displayLetter)}</span>` : pencilHtml}
         ${conflictDot}${btDot}
         ${vEdgeHtml}
         ${hEdgeHtml}
@@ -414,6 +475,19 @@ export function renderGridCanvas(
       ev.stopPropagation();
       const [orient, idxStr] = (btn.dataset['cycleLine'] ?? 'H:0').split(':');
       options.onCycleLineBubbleOrder?.(orient as Orientation, Number(idxStr));
+    });
+  });
+
+  container.querySelectorAll<HTMLButtonElement>('[data-unpin-slot]').forEach((btn) => {
+    btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const [orient, idxStr, startStr, lenStr] = (btn.dataset['unpinSlot'] ?? 'H:0:0:0').split(':');
+      options.onTogglePinnedSlot?.(
+        orient as Orientation,
+        Number(idxStr),
+        Number(startStr),
+        Number(lenStr),
+      );
     });
   });
 }

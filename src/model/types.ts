@@ -135,7 +135,39 @@ export type LineWorldlineSummary = {
   readonly assignedOrder: readonly number[] | null;
   readonly candidates: readonly LineBubbleCandidateStatus[];
   readonly openCount: number;
+  readonly openPermutationCount: number;
+  readonly soleOpenBubbleId: string | null;
   readonly nakedSingleBubbleId: string | null;
+  readonly nakedSingleOrder: readonly number[] | null;
+};
+
+/** Einzelner gepinnter Slot-Abschnitt auf einer Linie, auch wenn die Gesamt-Permutation noch offen ist. */
+export type PinnedSlot = {
+  readonly orientation: Orientation;
+  readonly lineIndex: number;
+  readonly start: number;
+  readonly length: number;
+  readonly certainty: ClaimCertainty;
+};
+
+export type PinnableSlotCandidate = {
+  readonly orientation: Orientation;
+  readonly lineIndex: number;
+  readonly start: number;
+  readonly length: number;
+  readonly end: number;
+  readonly isPinned: boolean;
+  readonly pinnedCertainty: ClaimCertainty | null;
+  readonly inAllOpenPerms: boolean;
+};
+
+/** Sudoku-artige 4-Ecken-Vorschau für Abschnitte mit höchstens 4 möglichen Wörtern. */
+export type CellPencilMark = {
+  readonly orientation: Orientation;
+  readonly letters: readonly (string | null)[];
+  readonly wordCount: number;
+  readonly words: readonly string[];
+  readonly tooltip: string;
 };
 
 export type BubbleScenario = {
@@ -259,6 +291,7 @@ export type PuzzleDocument = {
   readonly lineBubbles: LineBubbleAssignments;
   readonly lineBubbleOrders?: LineBubbleOrders;
   readonly lineBubbleCertainty?: LineBubbleCertainties;
+  readonly pinnedSlots?: readonly PinnedSlot[];
   readonly bubbleScenarios?: readonly BubbleScenario[];
   readonly exclusions?: PuzzleExclusions;
   readonly placements: readonly PlacedWord[];

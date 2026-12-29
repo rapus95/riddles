@@ -6,7 +6,7 @@ import {
   evaluatePlacementCandidate,
   getCellSlotOptions,
 } from '../model/conflicts.ts';
-import { summarizeLineWorldlines } from '../model/exclusions.ts';
+import { getLinePinnableSlots, summarizeLineWorldlines } from '../model/exclusions.ts';
 import type {
   BubblePermutationStatus,
   ClaimCertainty,
@@ -37,6 +37,12 @@ export type PlacementViewCallbacks = {
   ) => void;
   readonly onClearLineBubble: (orientation: Orientation, lineIndex: number) => void;
   readonly onCycleLineBubbleOrder: (orientation: Orientation, lineIndex: number) => void;
+  readonly onTogglePinnedSlot: (
+    orientation: Orientation,
+    lineIndex: number,
+    start: number,
+    length: number,
+  ) => void;
   readonly onToggleLineBubbleExclusion: (
     orientation: Orientation,
     lineIndex: number,
@@ -235,6 +241,7 @@ function renderBubblePickerForLine(
         (state.expandedPermBubbleId === cand.bubble.id ||
           (cand.permutations.length <= 6 &&
             (cand.isAssigned ||
+              summary.soleOpenBubbleId === cand.bubble.id ||
               (cand.openOrderCount > 0 && cand.openOrderCount < cand.viableOrderCount)))),
     )
     .map((cand) => {
@@ -255,10 +262,16 @@ function renderBubblePickerForLine(
     .join('');
 
   const html = `<div class="inline-bubble-row">${mainRow}</div>${permStrips}`;
-  const meta =
-    excludedCount > 0 || summary.openCount === 1
-      ? `<span class="worldline-meta ${summary.openCount === 1 ? 'is-naked' : summary.openCount === 0 ? 'is-dead' : ''}">${summary.openCount} offen${excludedCount > 0 ? ` · ${excludedCount} ✕` : ''}</span>`
-      : '';
+  let meta = '';
+  if (summary.assignedBubbleId === null && summary.openPermutationCount === 1) {
+    meta = `<span class="worldline-meta is-naked">1!${excludedCount > 0 ? ` · ${excludedCount} ✕` : ''}</span>`;
+  } else if (summary.openPermutationCount === 0) {
+    meta = `<span class="worldline-meta is-dead">0 offen${excludedCount > 0 ? ` · ${excludedCount} ✕` : ''}</span>`;
+  } else if (summary.openCount === 1 && summary.openPermutationCount > 1) {
+    meta = `<span class="worldline-meta">${summary.openPermutationCount} Perm.${excludedCount > 0 ? ` · ${excludedCount} ✕` : ''}</span>`;
+  } else if (excludedCount > 0) {
+    meta = `<span class="worldline-meta">${summary.openCount} offen · ${excludedCount} ✕</span>`;
+  }
   return { html, meta };
 }
 
@@ -473,7 +486,11 @@ function renderLogicMatrixTable(
         } else if (isNaked) {
           symbol = '1!';
           cls += ' is-open is-naked-single';
-          title += ' · Naked Single (letzte offene Bubble)';
+          title += ' · Naked Single (letzte offene Permutation)';
+        } else if (summary.soleOpenBubbleId === b.id && cand.openOrderCount > 1) {
+          symbol = isPartial ? `${cand.openOrderCount}/${cand.viableOrderCount}` : `${cand.openOrderCount}p`;
+          cls += isPartial ? ' is-open is-partial' : ' is-open';
+          title += ` · einziges offenes Set, noch ${cand.openOrderCount} Permutationen offen`;
         } else if (isPartial) {
           symbol = `${cand.openOrderCount}/${cand.viableOrderCount}`;
           cls += ' is-open is-partial';
@@ -497,19 +514,21 @@ function renderLogicMatrixTable(
     const openCls =
       summary.assignedBubbleId !== null
         ? 'is-done'
-        : summary.openCount === 1
-          ? 'is-naked'
-          : summary.openCount === 0
-            ? 'is-dead'
+        : summary.openPermutationCount === 0
+          ? 'is-dead'
+          : summary.openPermutationCount === 1
+            ? 'is-naked'
             : '';
     const openLabel =
       summary.assignedBubbleId !== null
         ? '✓'
-        : summary.openCount === 1
-          ? '1!'
-          : summary.openCount === 0
-            ? '0!'
-            : `${summary.openCount}`;
+        : summary.openPermutationCount === 0
+          ? '0!'
+          : summary.openPermutationCount === 1
+            ? '1!'
+            : summary.openCount === 1 && summary.openPermutationCount > 1
+              ? `${summary.openPermutationCount}p`
+              : `${summary.openCount}`;
 
     return `<tr>
       <th scope="row" class="lm-sticky-col">
@@ -620,7 +639,45 @@ export function renderPlacementView(
               .map((w) => w.length),
           );
           const lineIdx = orient === 'H' ? selectedCell[0] : selectedCell[1];
+          const cellPos = orient === 'H' ? selectedCell[1] : selectedCell[0];
           const bPicker = renderBubblePickerForLine(orient, lineIdx, state);
+          const pinnableSlots =
+            opts.bubble === null ||
+            (doc.pinnedSlots ?? []).some(
+              (p) => p.orientation === orient && p.lineIndex === lineIdx,
+            )
+              ? getLinePinnableSlots(doc, orient, lineIdx, cellPos)
+              : [];
+          const axis = orient === 'H' ? 'S' : 'Z';
+          const pinRowHtml =
+            pinnableSlots.length > 0
+              ? `<div class="pin-slot-row">
+                   <span class="muted small">Slots pinnen:</span>
+                   <div class="pin-slot-chips">
+                     ${pinnableSlots
+                       .map((slot) => {
+                         const rangeLabel = `${axis}${slot.start + 1}–${axis}${slot.end + 1}`;
+                         const cls = [
+                           'pin-slot-btn',
+                           orient === 'H' ? 'is-h' : 'is-v',
+                           slot.isPinned ? 'is-pinned' : '',
+                           slot.inAllOpenPerms ? 'is-common' : '',
+                         ]
+                           .filter(Boolean)
+                           .join(' ');
+                         const tip = slot.isPinned
+                           ? `Pin ${slot.length}er (${rangeLabel}) lösen`
+                           : slot.inAllOpenPerms
+                             ? `Gilt in allen offenen Permutationen — pinnen (${rangeLabel})`
+                             : `Slot ${slot.length}er (${rangeLabel}) pinnen`;
+                         return `<button type="button" class="${cls}" data-pin-slot="${orient}:${lineIdx}:${slot.start}:${slot.length}" title="${esc(tip)}">
+                           📌 ${slot.length}er · ${rangeLabel}${slot.isPinned ? ' ×' : ''}
+                         </button>`;
+                       })
+                       .join('')}
+                   </div>
+                 </div>`
+              : '';
           const cList = renderCandidateList(
             opts.candidates,
             placedIds,
@@ -628,10 +685,16 @@ export function renderPlacementView(
             wordMap,
             state.claimMode,
           );
+          const slotTag =
+            opts.slotLength !== null
+              ? opts.bubble !== null
+                ? ` · Slot ${opts.slotLength}er (ab ${axis}${(opts.slotStart ?? 0) + 1})`
+                : ` · Pin ${opts.slotLength}er (ab ${axis}${(opts.slotStart ?? 0) + 1})`
+              : ' · frei';
           const title =
             orient === 'H'
-              ? `Horizontal · Z${selectedCell[0] + 1}${cellCharPosH ? ` · Stelle ${cellCharPosH}` : opts.slotLength ? ` · Slot ${opts.slotLength}er (ab S${(opts.slotStart ?? 0) + 1})` : ' · frei'}`
-              : `Vertikal · S${selectedCell[1] + 1}${cellCharPosV ? ` · Stelle ${cellCharPosV}` : opts.slotLength ? ` · Slot ${opts.slotLength}er (ab Z${(opts.slotStart ?? 0) + 1})` : ' · frei'}`;
+              ? `Horizontal · Z${selectedCell[0] + 1}${cellCharPosH ? ` · Stelle ${cellCharPosH}` : slotTag}`
+              : `Vertikal · S${selectedCell[1] + 1}${cellCharPosV ? ` · Stelle ${cellCharPosV}` : slotTag}`;
           return `<section class="slot-section ${orient === 'H' ? 'is-h' : 'is-v'}">
             <div class="slot-section-head">
               <strong class="${orient === 'H' ? 'is-h-title' : 'is-v-title'}">${title}</strong>
@@ -643,6 +706,7 @@ export function renderPlacementView(
             </div>
             ${renderCharPosButtons(orient, maxLen, charPos)}
             ${bPicker.html}
+            ${pinRowHtml}
             ${cList.html}
           </section>`;
         })
@@ -826,6 +890,7 @@ export function renderPlacementView(
       onCellClick: cb.onSelectCell,
       onClearLineBubble: cb.onClearLineBubble,
       onCycleLineBubbleOrder: cb.onCycleLineBubbleOrder,
+      onTogglePinnedSlot: cb.onTogglePinnedSlot,
       onStartWordDrag: (cellEl, wordId, orientation, text, grabOffset) => {
         bindPointerDrag(
           cellEl,
@@ -1000,6 +1065,18 @@ export function renderPlacementView(
     btn.addEventListener('click', () => {
       const [orient, idxStr] = (btn.dataset['clearLineBtn'] ?? 'H:0').split(':');
       cb.onClearLineBubble(orient as Orientation, Number(idxStr));
+    });
+  });
+
+  container.querySelectorAll<HTMLButtonElement>('[data-pin-slot]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const [orient, idxStr, startStr, lenStr] = (btn.dataset['pinSlot'] ?? 'H:0:0:0').split(':');
+      cb.onTogglePinnedSlot(
+        orient as Orientation,
+        Number(idxStr),
+        Number(startStr),
+        Number(lenStr),
+      );
     });
   });
 

@@ -29,6 +29,7 @@ import {
   type Orientation,
   type OrientationFacet,
   type PendingAlignDialog,
+  type PinnedSlot,
   type PlacedWord,
   type PuzzleDocument,
   type PuzzleExclusions,
@@ -1002,6 +1003,48 @@ export function cycleLineBubbleOrder(
   return commitDoc(state, { ...state.doc, lineBubbleOrders });
 }
 
+export function togglePinnedSlot(
+  state: StoreState,
+  orientation: Orientation,
+  lineIndex: number,
+  start: number,
+  length: number,
+): StoreState {
+  const prev = state.doc.pinnedSlots ?? [];
+  const existingExact = prev.find(
+    (p) =>
+      p.orientation === orientation &&
+      p.lineIndex === lineIndex &&
+      p.start === start &&
+      p.length === length,
+  );
+  if (existingExact) {
+    return commitDoc(state, {
+      ...state.doc,
+      pinnedSlots: prev.filter((p) => p !== existingExact),
+    });
+  }
+
+  const end = start + length - 1;
+  const kept = prev.filter((p) => {
+    if (p.orientation !== orientation || p.lineIndex !== lineIndex) return true;
+    const pEnd = p.start + p.length - 1;
+    const overlaps = start <= pEnd && end >= p.start;
+    return !overlaps;
+  });
+  const nextPin: PinnedSlot = {
+    orientation,
+    lineIndex,
+    start,
+    length,
+    certainty: state.claimMode,
+  };
+  return commitDoc(state, {
+    ...state.doc,
+    pinnedSlots: [...kept, nextPin],
+  });
+}
+
 export function toggleLineBubbleExclusion(
   state: StoreState,
   orientation: Orientation,
@@ -1486,6 +1529,7 @@ export function migrateDocument(raw: PuzzleDocument): PuzzleDocument {
     lineBubbles: { H: nextLineBubblesH, V: nextLineBubblesV },
     lineBubbleOrders: { H: finalOrdersH, V: finalOrdersV },
     ...(raw.lineBubbleCertainty ? { lineBubbleCertainty: { H: nextCertH, V: nextCertV } } : {}),
+    ...(Array.isArray(raw.pinnedSlots) ? { pinnedSlots: raw.pinnedSlots } : {}),
     ...(bubbleScenarios ? { bubbleScenarios } : {}),
     exclusions: {
       lineBubbles: lineBubblesExcl,

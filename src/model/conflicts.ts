@@ -7,6 +7,7 @@ import {
   type BubbleMultisetLineEval,
   type BubbleSlotRange,
   type CellKey,
+  type CellPencilMark,
   type CellSlotOptionResult,
   type ClaimCertainty,
   type CombinatoricsBubble,
@@ -80,6 +81,15 @@ export function getActiveSlotCells(
           result.add(cellKey(sr, c));
         }
       }
+    } else {
+      const pin = (doc.pinnedSlots ?? []).find(
+        (p) => p.orientation === 'H' && p.lineIndex === sr && sc >= p.start && sc <= p.start + p.length - 1,
+      );
+      if (pin) {
+        for (let c = pin.start; c < pin.start + pin.length && c < cols; c += 1) {
+          result.add(cellKey(sr, c));
+        }
+      }
     }
   }
 
@@ -89,6 +99,15 @@ export function getActiveSlotCells(
       const slot = getSlotsRanges(vSlots).find((s) => sr >= s.start && sr <= s.end) ?? null;
       if (slot) {
         for (let r = slot.start; r <= slot.end && r < rows; r += 1) {
+          result.add(cellKey(r, sc));
+        }
+      }
+    } else {
+      const pin = (doc.pinnedSlots ?? []).find(
+        (p) => p.orientation === 'V' && p.lineIndex === sc && sr >= p.start && sr <= p.start + p.length - 1,
+      );
+      if (pin) {
+        for (let r = pin.start; r < pin.start + pin.length && r < rows; r += 1) {
           result.add(cellKey(r, sc));
         }
       }
@@ -191,6 +210,31 @@ export function evaluateBubbleOnLine(
           orientation,
         });
       }
+    }
+  }
+
+  // Gepinnte Slots auf dieser Linie prüfen
+  for (const pin of doc.pinnedSlots ?? []) {
+    if (pin.orientation !== orientation || pin.lineIndex !== lineIndex) continue;
+    const matchesPin = slots.some((s) => s.start === pin.start && s.length === pin.length);
+    if (!matchesPin) {
+      const cells: CellKey[] = [];
+      for (let i = 0; i < pin.length; i += 1) {
+        const pos = pin.start + i;
+        if (pos >= 0 && pos < maxLen) {
+          cells.push(orientation === 'H' ? cellKey(lineIndex, pos) : cellKey(pos, lineIndex));
+        }
+      }
+      const axis = orientation === 'H' ? 'S' : 'Z';
+      conflicts.push({
+        kind: 'bubble_slot_mismatch',
+        severity: pin.certainty === 'fact' ? 'hard' : 'soft',
+        message: `Bubble ${patternLabel} passt nicht zu gepinntem ${pin.length}er-Slot (${axis}${pin.start + 1}–${axis}${pin.start + pin.length})`,
+        cells,
+        bubbleId: bubble.id,
+        lineIndex,
+        orientation,
+      });
     }
   }
 
@@ -395,6 +439,28 @@ function checkSinglePlacementAgainstContext(
           ...extraCross,
         });
       }
+    }
+  }
+
+  // Gepinnte Slots prüfen
+  const wordStart = word.orientation === 'H' ? col : row;
+  const wordEnd = wordStart + word.length - 1;
+  for (const pin of doc.pinnedSlots ?? []) {
+    if (pin.orientation !== word.orientation || pin.lineIndex !== lineIdx) continue;
+    const pinEnd = pin.start + pin.length - 1;
+    const overlaps = wordStart <= pinEnd && wordEnd >= pin.start;
+    if (overlaps && !(wordStart === pin.start && word.length === pin.length)) {
+      const axis = word.orientation === 'H' ? 'S' : 'Z';
+      conflicts.push({
+        kind: 'bubble_slot_mismatch',
+        severity: pin.certainty === 'fact' ? 'hard' : 'soft',
+        message: `${labelPrefix}${word.text} (${word.length}er) verletzt gepinnten ${pin.length}er-Slot (${axis}${pin.start + 1}–${axis}${pinEnd + 1})`,
+        cells: inBoundKeys,
+        wordId: word.id,
+        lineIndex: lineIdx,
+        orientation: word.orientation,
+        ...extraCross,
+      });
     }
   }
 
@@ -674,6 +740,28 @@ export function evaluateGridState(doc: PuzzleDocument): GridEvaluation {
         });
       }
     }
+
+    // Gepinnte Slots prüfen
+    const lineIdx = w.orientation === 'H' ? p.row : p.col;
+    const wordStart = w.orientation === 'H' ? p.col : p.row;
+    const wordEnd = wordStart + w.length - 1;
+    for (const pin of doc.pinnedSlots ?? []) {
+      if (pin.orientation !== w.orientation || pin.lineIndex !== lineIdx) continue;
+      const pinEnd = pin.start + pin.length - 1;
+      const overlaps = wordStart <= pinEnd && wordEnd >= pin.start;
+      if (overlaps && !(wordStart === pin.start && w.length === pin.length)) {
+        const axis = w.orientation === 'H' ? 'S' : 'Z';
+        recordConflict({
+          kind: 'bubble_slot_mismatch',
+          severity: pin.certainty === 'fact' ? 'hard' : 'soft',
+          message: `${w.text} (${w.length}er) verletzt gepinnten ${pin.length}er-Slot (${axis}${pin.start + 1}–${axis}${pinEnd + 1})`,
+          cells: inBoundKeys,
+          wordId: w.id,
+          lineIndex: lineIdx,
+          orientation: w.orientation,
+        });
+      }
+    }
   }
 
   // Verankerte Link-Konsistenz (falls User später Links verändert)
@@ -760,6 +848,19 @@ export function getCellSlotOptions(
       slotStart = slot.start;
       slotIndex = slot.slotIndex;
     }
+  } else if (!activeSlots && charPos1Based === null) {
+    const pin = (doc.pinnedSlots ?? []).find(
+      (p) =>
+        p.orientation === orientation &&
+        p.lineIndex === lineIndex &&
+        pos >= p.start &&
+        pos <= p.start + p.length - 1,
+    );
+    if (pin) {
+      slotLength = pin.length;
+      slotStart = pin.start;
+      slotIndex = null;
+    }
   }
 
   const placedIds = new Set(doc.placements.map((p) => p.wordId));
@@ -827,4 +928,130 @@ export function getCellSlotOptions(
 
 export function checkVictory(doc: PuzzleDocument): VictoryStatus {
   return evaluateGridState(doc).victory;
+}
+
+export function computeGridPencilMarks(
+  doc: PuzzleDocument,
+  facet: OrientationFacet = 'both',
+  selectedCell: readonly [number, number] | null = null,
+): ReadonlyMap<CellKey, CellPencilMark> {
+  const { rows, cols } = doc.setup;
+  const wordMap = wordMapFromDoc(doc);
+  const placedWordIds = new Set(doc.placements.map((p) => p.wordId));
+
+  // Alle konkreten Abschnitte (Bubble-Slots + gepinnte Slots) dedupliziert sammeln
+  const sections = new Map<
+    string,
+    {
+      readonly orientation: Orientation;
+      readonly lineIndex: number;
+      readonly start: number;
+      readonly length: number;
+    }
+  >();
+
+  const orientations: readonly Orientation[] = facet === 'both' ? ['V', 'H'] : [facet];
+  for (const orientation of orientations) {
+    for (const [idxStr] of Object.entries(doc.lineBubbles[orientation])) {
+      const lineIndex = Number(idxStr);
+      const slots = getLineBubbleSlots(doc, orientation, lineIndex);
+      if (!slots) continue;
+      for (const s of getSlotsRanges(slots)) {
+        const key = `${orientation}:${lineIndex}:${s.start}:${s.length}`;
+        if (!sections.has(key)) {
+          sections.set(key, { orientation, lineIndex, start: s.start, length: s.length });
+        }
+      }
+    }
+    for (const pin of doc.pinnedSlots ?? []) {
+      if (pin.orientation !== orientation) continue;
+      const key = `${orientation}:${pin.lineIndex}:${pin.start}:${pin.length}`;
+      if (!sections.has(key)) {
+        sections.set(key, {
+          orientation: pin.orientation,
+          lineIndex: pin.lineIndex,
+          start: pin.start,
+          length: pin.length,
+        });
+      }
+    }
+  }
+
+  const byCellH = new Map<CellKey, CellPencilMark>();
+  const byCellV = new Map<CellKey, CellPencilMark>();
+
+  for (const sec of sections.values()) {
+    const secEnd = sec.start + sec.length - 1;
+    // Abschnitt überspringen, wenn bereits von einem platzierten Wort derselben Ausrichtung überdeckt
+    const alreadyCovered = doc.placements.some((p) => {
+      const w = wordMap.get(p.wordId);
+      if (!w || w.orientation !== sec.orientation) return false;
+      const pLine = sec.orientation === 'H' ? p.row : p.col;
+      if (pLine !== sec.lineIndex) return false;
+      const pStart = sec.orientation === 'H' ? p.col : p.row;
+      const pEnd = pStart + w.length - 1;
+      return pStart <= secEnd && pEnd >= sec.start;
+    });
+    if (alreadyCovered) continue;
+
+    const startRow = sec.orientation === 'H' ? sec.lineIndex : sec.start;
+    const startCol = sec.orientation === 'H' ? sec.start : sec.lineIndex;
+
+    const matches = doc.setup.words
+      .filter((w) => {
+        if (w.orientation !== sec.orientation || w.length !== sec.length) return false;
+        if (placedWordIds.has(w.id)) return false;
+        if (findWordExclusionInternal(doc, w.id, startRow, startCol) !== null) return false;
+        return evaluatePlacementCandidate(doc, w.id, startRow, startCol).severity === 'none';
+      })
+      .sort((a, b) => a.text.localeCompare(b.text));
+
+    if (matches.length === 0 || matches.length > 4) continue;
+
+    const wordsList = matches.map((w) => w.text);
+    const tooltip = `${sec.orientation}: ${wordsList.join(', ')}`;
+    const targetMap = sec.orientation === 'H' ? byCellH : byCellV;
+
+    for (let i = 0; i < sec.length; i += 1) {
+      const r = sec.orientation === 'H' ? sec.lineIndex : sec.start + i;
+      const c = sec.orientation === 'H' ? sec.start + i : sec.lineIndex;
+      if (r < 0 || r >= rows || c < 0 || c >= cols) continue;
+      const letters: readonly (string | null)[] = [
+        matches[0]?.text[i] ?? null,
+        matches[1]?.text[i] ?? null,
+        matches[2]?.text[i] ?? null,
+        matches[3]?.text[i] ?? null,
+      ];
+      targetMap.set(cellKey(r, c), {
+        orientation: sec.orientation,
+        letters,
+        wordCount: matches.length,
+        words: wordsList,
+        tooltip,
+      });
+    }
+  }
+
+  const out = new Map<CellKey, CellPencilMark>();
+  const allKeys = new Set<CellKey>([...byCellV.keys(), ...byCellH.keys()]);
+  for (const k of allKeys) {
+    const vMark = byCellV.get(k);
+    const hMark = byCellH.get(k);
+    if (vMark && !hMark) {
+      out.set(k, vMark);
+    } else if (hMark && !vMark) {
+      out.set(k, hMark);
+    } else if (vMark && hMark) {
+      const [kr, kc] = k.split(',').map(Number);
+      const preferH =
+        selectedCell !== null && selectedCell[0] === kr && selectedCell[1] !== kc;
+      const chosen = preferH ? hMark : vMark;
+      out.set(k, {
+        ...chosen,
+        tooltip: `${vMark.tooltip} | ${hMark.tooltip}`,
+      });
+    }
+  }
+
+  return out;
 }

@@ -59,6 +59,7 @@ import {
   toggleLineBubbleExclusion,
   toggleLineBubbleOrderExclusion,
   toggleOrientationFacet,
+  togglePinnedSlot,
   toggleVBarrier,
   toggleWordPlacementExclusion,
   undo,
@@ -391,6 +392,8 @@ export function mountApp(root: HTMLElement): void {
           },
           onClearLineBubble: (orient, idx) => update(clearLineBubble(state, orient, idx)),
           onCycleLineBubbleOrder: (orient, idx) => update(cycleLineBubbleOrder(state, orient, idx, 1)),
+          onTogglePinnedSlot: (orient, idx, start, length) =>
+            update(togglePinnedSlot(state, orient, idx, start, length)),
           onToggleLineBubbleExclusion: (orient, idx, bId) =>
             update(toggleLineBubbleExclusion(state, orient, idx, bId)),
           onToggleLineBubbleOrderExclusion: (orient, idx, bId, order) =>

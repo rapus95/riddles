@@ -3,6 +3,7 @@ import {
   evaluateBubbleMultisetOnLine,
   evaluateBubbleOnLine,
   getLineBubbleSlots,
+  getSlotsRanges,
 } from './conflicts.ts';
 import type {
   BubblePermutationStatus,
@@ -12,6 +13,7 @@ import type {
   LineBubbleExclusion,
   LineWorldlineSummary,
   Orientation,
+  PinnableSlotCandidate,
   PuzzleDocument,
   PuzzleExclusions,
   WordPlacementExclusion,
@@ -159,9 +161,18 @@ export function summarizeLineWorldlines(
 
   const openCandidates = candidates.filter((c) => c.isOpen);
   const openCount = openCandidates.length;
-  const nakedSingleBubbleId =
+  const openPermutationCount = openCandidates.reduce((acc, c) => acc + c.openOrderCount, 0);
+  const soleOpenBubbleId =
     assignedBubbleId === null && openCount === 1
       ? (openCandidates[0]?.bubble.id ?? null)
+      : null;
+  const nakedSingleBubbleId =
+    assignedBubbleId === null && openCount === 1 && openPermutationCount === 1
+      ? (openCandidates[0]?.bubble.id ?? null)
+      : null;
+  const nakedSingleOrder =
+    nakedSingleBubbleId !== null
+      ? (openCandidates[0]?.permutations.find((p) => p.isOpen)?.order ?? null)
       : null;
 
   return {
@@ -171,6 +182,93 @@ export function summarizeLineWorldlines(
     assignedOrder,
     candidates,
     openCount,
+    openPermutationCount,
+    soleOpenBubbleId,
     nakedSingleBubbleId,
+    nakedSingleOrder,
   };
+}
+
+export function getLinePinnableSlots(
+  doc: PuzzleDocument,
+  orientation: Orientation,
+  lineIndex: number,
+  cellPos: number,
+): readonly PinnableSlotCandidate[] {
+  const summary = summarizeLineWorldlines(doc, orientation, lineIndex);
+  const pins = (doc.pinnedSlots ?? []).filter(
+    (p) => p.orientation === orientation && p.lineIndex === lineIndex,
+  );
+  const pinMap = new Map<string, ClaimCertainty>();
+  for (const pin of pins) {
+    pinMap.set(`${pin.start}:${pin.length}`, pin.certainty);
+  }
+
+  const slotCounts = new Map<string, { readonly start: number; readonly length: number; count: number }>();
+  let totalOpenPerms = 0;
+
+  for (const cand of summary.candidates) {
+    if (!cand.isOpen) continue;
+    for (const perm of cand.permutations) {
+      if (!perm.isOpen) continue;
+      totalOpenPerms += 1;
+      for (const range of getSlotsRanges(perm.order)) {
+        const key = `${range.start}:${range.length}`;
+        const existing = slotCounts.get(key);
+        if (existing) {
+          existing.count += 1;
+        } else {
+          slotCounts.set(key, { start: range.start, length: range.length, count: 1 });
+        }
+      }
+    }
+  }
+
+  const out: PinnableSlotCandidate[] = [];
+  const added = new Set<string>();
+
+  // Alle bereits gepinnten Slots immer einschließen
+  for (const pin of pins) {
+    const key = `${pin.start}:${pin.length}`;
+    const counted = slotCounts.get(key);
+    const inAllOpenPerms = totalOpenPerms > 0 && counted?.count === totalOpenPerms;
+    out.push({
+      orientation,
+      lineIndex,
+      start: pin.start,
+      length: pin.length,
+      end: pin.start + pin.length - 1,
+      isPinned: true,
+      pinnedCertainty: pin.certainty,
+      inAllOpenPerms,
+    });
+    added.add(key);
+  }
+
+  // Slots einschließen, die in allen offenen Permutationen gelten oder die aktive Zelle abdecken
+  for (const [key, entry] of slotCounts.entries()) {
+    if (added.has(key)) continue;
+    const end = entry.start + entry.length - 1;
+    const inAllOpenPerms = totalOpenPerms > 0 && entry.count === totalOpenPerms;
+    const coversCell = cellPos >= entry.start && cellPos <= end;
+    if (!inAllOpenPerms && !coversCell) continue;
+    out.push({
+      orientation,
+      lineIndex,
+      start: entry.start,
+      length: entry.length,
+      end,
+      isPinned: false,
+      pinnedCertainty: pinMap.get(key) ?? null,
+      inAllOpenPerms,
+    });
+    added.add(key);
+  }
+
+  out.sort((a, b) => {
+    if (a.start !== b.start) return a.start - b.start;
+    return b.length - a.length;
+  });
+
+  return out;
 }
