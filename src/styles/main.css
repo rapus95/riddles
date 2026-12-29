@@ -93,6 +93,13 @@
   --backtrack-border: rgb(var(--backtrack-rgb) / 0.65);
   --backtrack-ring: rgb(var(--backtrack-rgb) / 0.42);
 
+  /* Continuous ribbon tints for orientation-aligned pencil marks */
+  --pencil-ribbon-h: rgb(var(--h-rgb) / 0.11);
+  --pencil-ribbon-v: rgb(var(--v-rgb) / 0.11);
+  --pencil-ribbon-1: rgb(var(--selected-rgb) / 0.13);
+  --pencil-ribbon-2: rgb(var(--correct-rgb) / 0.11);
+  --pencil-ribbon-3: rgb(var(--backtrack-rgb) / 0.13);
+
   --danger: var(--conflict-color);
   --danger-bg: var(--conflict-bg);
   --danger-border: var(--conflict-border);
@@ -912,10 +919,18 @@ textarea:focus {
   border-bottom: 4px solid var(--fg) !important;
 }
 
+.puzzle-grid.is-placement-mode .grid-cell {
+  min-width: 32px;
+  min-height: 32px;
+}
+
 .cell-letter {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   font-family: var(--font-mono);
-  font-size: 1.08rem;
-  font-weight: 700;
+  font-size: 1.12rem;
+  font-weight: 400;
   line-height: 1;
   color: var(--text);
   pointer-events: none;
@@ -923,61 +938,95 @@ textarea:focus {
 
 .grid-cell.is-fixed .cell-letter {
   color: var(--correct-color);
-  font-weight: 900;
-  font-size: 1.19rem;
+  font-weight: 700;
+  font-size: 1.28rem;
+  text-shadow: 0 0 0.6px currentColor;
 }
 
-/* 4-Ecken-Pencil-Marks (<= 4 mögliche Wörter pro Abschnitt) */
-.cell-pencil-grid {
+/* Orientation-aligned parallel-lane pencil ribbons (<= 4 mögliche Wörter pro Abschnitt) */
+.cell-pencil-lanes {
   position: absolute;
-  inset: 1px;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  grid-template-rows: 1fr 1fr;
+  inset: 0;
+  display: flex;
   pointer-events: none;
+  overflow: hidden;
+}
+
+.cell-pencil-lanes.is-h {
+  flex-direction: column;
+}
+
+.cell-pencil-lanes.is-v {
+  flex-direction: row;
+}
+
+.pencil-lane {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   font-family: var(--font-mono);
-  font-size: 0.52rem;
   font-weight: 700;
   line-height: 1;
 }
 
-.cell-pencil-grid.is-h {
+.cell-pencil-lanes.is-h .pencil-lane.is-lane-0 {
   color: var(--h-fg);
+  background: var(--pencil-ribbon-h);
 }
 
-.cell-pencil-grid.is-v {
+.cell-pencil-lanes.is-v .pencil-lane.is-lane-0 {
   color: var(--v-fg);
+  background: var(--pencil-ribbon-v);
 }
 
-.cell-pencil-grid.is-pencil-single {
+.pencil-lane.is-lane-1 {
+  color: var(--selected-fg);
+  background: var(--pencil-ribbon-1);
+}
+
+.pencil-lane.is-lane-2 {
   color: var(--correct-fg);
+  background: var(--pencil-ribbon-2);
+}
+
+.pencil-lane.is-lane-3 {
+  color: var(--backtrack-fg);
+  background: var(--pencil-ribbon-3);
+}
+
+.cell-pencil-lanes.is-pencil-single .pencil-lane {
+  color: var(--correct-fg);
+  background: var(--correct-bg);
   font-weight: 900;
 }
 
-.pencil-ch {
-  display: flex;
-  padding: 0 1px;
-  opacity: 0.9;
+.cell-pencil-lanes[data-count='1'] .pencil-lane {
+  font-size: 0.78rem;
 }
 
-.pencil-ch.is-tl {
-  align-items: flex-start;
-  justify-content: flex-start;
+.cell-pencil-lanes[data-count='2'] .pencil-lane {
+  font-size: 0.68rem;
 }
 
-.pencil-ch.is-tr {
-  align-items: flex-start;
-  justify-content: flex-end;
+.cell-pencil-lanes[data-count='3'] .pencil-lane {
+  font-size: 0.58rem;
 }
 
-.pencil-ch.is-bl {
-  align-items: flex-end;
-  justify-content: flex-start;
+.cell-pencil-lanes[data-count='4'] .pencil-lane {
+  font-size: 0.52rem;
 }
 
-.pencil-ch.is-br {
-  align-items: flex-end;
-  justify-content: flex-end;
+@media (max-width: 640px) {
+  .cell-pencil-lanes[data-count='3'] .pencil-lane {
+    font-size: 0.52rem;
+  }
+
+  .cell-pencil-lanes[data-count='4'] .pencil-lane {
+    font-size: 0.46rem;
+  }
 }
 
 /* Gepinnte Teil-Slots */

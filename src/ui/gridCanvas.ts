@@ -12,6 +12,7 @@ import {
   cellKey,
   lineKey,
   type CellKey,
+  type CellPencilMark,
   type ClaimCertainty,
   type Orientation,
   type OrientationFacet,
@@ -235,10 +236,10 @@ export function renderGridCanvas(
       ? getActiveSlotCells(doc, options.selectedCell, options.orientationFacet ?? 'both')
       : new Set<CellKey>();
 
-  const pencilMarks =
+  const pencilMarks: ReadonlyMap<CellKey, CellPencilMark> =
     options.mode === 'placement'
       ? computeGridPencilMarks(doc, options.orientationFacet ?? 'both', options.selectedCell)
-      : new Map();
+      : new Map<CellKey, CellPencilMark>();
 
   const renderWorldlineBadge = (orient: Orientation, idx: number, totalCount: number): string => {
     if (options.mode !== 'placement' || totalCount === 0) return '';
@@ -274,7 +275,8 @@ export function renderGridCanvas(
   };
 
   const headColWidth = options.mode === 'placement' ? '68px' : '30px';
-  const colTemplate = `${headColWidth} repeat(${cols}, minmax(26px, 1fr))`;
+  const minCellWidth = options.mode === 'placement' ? '32px' : '26px';
+  const colTemplate = `${headColWidth} repeat(${cols}, minmax(${minCellWidth}, 1fr))`;
 
   const colHeadersHtml = Array.from({ length: cols }, (_, c) => {
     const bInfo = vBubbleByCol.get(c);
@@ -392,11 +394,14 @@ export function renderGridCanvas(
       const btDot = !hasConflict && cert === 'backtracking' ? `<span class="cell-bt-dot" title="Backtracking">⚑</span>` : '';
       const pMark = !displayLetter ? pencilMarks.get(k) : undefined;
       const pencilHtml = pMark
-        ? `<div class="cell-pencil-grid ${pMark.orientation === 'H' ? 'is-h' : 'is-v'} ${pMark.wordCount === 1 ? 'is-pencil-single' : ''}" title="${esc(pMark.tooltip)}">
-             <span class="pencil-ch is-tl">${esc(pMark.letters[0] ?? '')}</span>
-             <span class="pencil-ch is-tr">${esc(pMark.letters[1] ?? '')}</span>
-             <span class="pencil-ch is-bl">${esc(pMark.letters[2] ?? '')}</span>
-             <span class="pencil-ch is-br">${esc(pMark.letters[3] ?? '')}</span>
+        ? `<div class="cell-pencil-lanes ${pMark.orientation === 'H' ? 'is-h' : 'is-v'} ${pMark.wordCount === 1 ? 'is-pencil-single' : ''}" data-count="${pMark.wordCount}" title="${esc(pMark.tooltip)}">
+             ${pMark.letters
+               .slice(0, pMark.wordCount)
+               .map(
+                 (ch, idx) =>
+                   `<span class="pencil-lane is-lane-${idx}">${esc(ch ?? '')}</span>`,
+               )
+               .join('')}
            </div>`
         : '';
 
