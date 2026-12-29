@@ -3328,11 +3328,11 @@ textarea:focus {
   }
 }
 
-/* Global Orientation Bar (outside all 4 phases) */
+/* Global Orientation Filter-Facet Bar (2 toggle buttons, matrix order V then H) */
 .global-orient-bar {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
   padding: 6px;
   border-radius: 12px;
   border: 1px solid var(--border);
@@ -3344,18 +3344,26 @@ textarea:focus {
   align-items: center;
   justify-content: center;
   flex-wrap: wrap;
-  gap: 4px 6px;
+  gap: 4px 8px;
   min-height: 40px;
-  padding: 6px 8px;
+  padding: 6px 12px;
   border-radius: 9px;
   border: 1.5px solid var(--border);
   background: var(--surface-3);
   color: var(--muted);
   font-family: inherit;
-  font-size: 0.84rem;
+  font-size: 0.86rem;
   font-weight: 700;
   cursor: pointer;
   transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+
+.global-orient-btn.is-v {
+  border-color: rgba(245, 158, 11, 0.32);
+}
+
+.global-orient-btn.is-h {
+  border-color: rgba(56, 189, 248, 0.32);
 }
 
 .global-orient-btn:hover {
@@ -3363,25 +3371,18 @@ textarea:focus {
   border-color: #64748b;
 }
 
-.global-orient-btn.is-h.is-active {
-  background: var(--h-bg);
-  border-color: var(--h-color);
-  color: #e0f2fe;
-  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.35);
-}
-
-.global-orient-btn.is-both.is-active {
-  background: linear-gradient(90deg, rgba(14, 116, 144, 0.42), rgba(180, 83, 9, 0.42));
-  border-color: #a78bfa;
-  color: #f8fafc;
-  box-shadow: 0 0 0 1px rgba(167, 139, 250, 0.4);
-}
-
 .global-orient-btn.is-v.is-active {
   background: var(--v-bg);
   border-color: var(--v-color);
   color: #fef3c7;
-  box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.35);
+  box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.38);
+}
+
+.global-orient-btn.is-h.is-active {
+  background: var(--h-bg);
+  border-color: var(--h-color);
+  color: #e0f2fe;
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.38);
 }
 
 .lm-section-block {
@@ -3404,12 +3405,8 @@ textarea:focus {
 
 @media (max-width: 640px) {
   .global-orient-btn {
-    padding: 6px 4px;
-    font-size: 0.78rem;
-  }
-
-  .global-orient-btn .orient-tab-meta {
-    display: none;
+    padding: 6px 8px;
+    font-size: 0.8rem;
   }
 }
 

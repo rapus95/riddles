@@ -220,9 +220,9 @@ export function renderCrossesView(
                 len,
               );
               const zeroCls = !isOn && counts.h === 0 && counts.v === 0 ? 'is-zero-flip' : '';
-              return `<button type="button" class="toggle-chip ${isOn ? 'is-on' : ''} ${zeroCls}" data-toggle-len="${len}" title="Nach Umschalten: ${counts.h} H / ${counts.v} V Wörter">
+              return `<button type="button" class="toggle-chip ${isOn ? 'is-on' : ''} ${zeroCls}" data-toggle-len="${len}" title="Nach Umschalten: ${counts.v} V / ${counts.h} H Wörter">
                 <span class="tc-char">${len}er</span>
-                <span class="tc-counts"><span class="tc-h">${counts.h}</span>/<span class="tc-v">${counts.v}</span></span>
+                <span class="tc-counts"><span class="tc-v">${counts.v}</span>/<span class="tc-h">${counts.h}</span></span>
               </button>`;
             })
             .join('')}
@@ -242,9 +242,9 @@ export function renderCrossesView(
                 ch,
               );
               const zeroCls = !isOn && counts.h === 0 && counts.v === 0 ? 'is-zero-flip' : '';
-              return `<button type="button" class="toggle-chip toggle-letter ${isOn ? 'is-on' : ''} ${zeroCls}" data-toggle-letter="${esc(ch)}" title="Nach Umschalten: ${counts.h} H / ${counts.v} V Wörter">
+              return `<button type="button" class="toggle-chip toggle-letter ${isOn ? 'is-on' : ''} ${zeroCls}" data-toggle-letter="${esc(ch)}" title="Nach Umschalten: ${counts.v} V / ${counts.h} H Wörter">
                 <span class="tc-char">${esc(ch)}</span>
-                <span class="tc-counts"><span class="tc-h">${counts.h}</span>/<span class="tc-v">${counts.v}</span></span>
+                <span class="tc-counts"><span class="tc-v">${counts.v}</span>/<span class="tc-h">${counts.h}</span></span>
               </button>`;
             })
             .join('')}
@@ -273,13 +273,13 @@ export function renderCrossesView(
         <h3>Wortbank</h3>
         <span class="muted small">Nicht passende Wörter werden abgedunkelt · getoggelte Zeichen hervorgehoben</span>
       </div>
-      <div class="bank-section bank-section-h">
-        <span class="orient-badge is-h">Horizontal (${wordsH.length})</span>
-        <div class="word-bank-grid">${wordsH.map(renderBankChip).join('')}</div>
-      </div>
       <div class="bank-section bank-section-v">
         <span class="orient-badge is-v">Vertikal (${wordsV.length})</span>
         <div class="word-bank-grid ${verticalWordLayout ? 'is-v-list' : ''}">${wordsV.map(renderBankChip).join('')}</div>
+      </div>
+      <div class="bank-section bank-section-h">
+        <span class="orient-badge is-h">Horizontal (${wordsH.length})</span>
+        <div class="word-bank-grid">${wordsH.map(renderBankChip).join('')}</div>
       </div>
     </section>
   </div>`;

@@ -128,11 +128,18 @@ function renderBubbleCard(
   </article>`;
 }
 
-function renderMatrixSection(state: StoreState, orient: Orientation): string {
+function renderMatrixSection(
+  state: StoreState,
+  orient: Orientation,
+  showOrientBadge: boolean,
+): string {
   const { doc } = state;
   const orientBubbles = sortBubblesCanonical(
     doc.bubbles.filter((b) => b.orientation === orient),
   );
+  const badgeHtml = showOrientBadge
+    ? `<span class="orient-badge ${orient === 'H' ? 'is-h' : 'is-v'}">${orient === 'H' ? 'Horizontal' : 'Vertikal'}</span>`
+    : '';
   const scenarios = (doc.bubbleScenarios ?? []).filter((s) => s.orientation === orient);
   const activeId = orient === 'H' ? state.activeScenarioIdH : state.activeScenarioIdV;
   const activeScenario: BubbleScenario | null =
@@ -157,7 +164,7 @@ function renderMatrixSection(state: StoreState, orient: Orientation): string {
     return `<section class="card matrix-card">
       <div class="card-head">
         <h2>Kombinatorik-Matrix</h2>
-        <span class="orient-badge ${orient === 'H' ? 'is-h' : 'is-v'}">${orient === 'H' ? `Horizontal · ${doc.setup.rows} Z` : `Vertikal · ${doc.setup.cols} S`}</span>
+        ${badgeHtml}
       </div>
       <p class="muted small">Erstelle oben zuerst mindestens eine ${orient === 'H' ? 'horizontale' : 'vertikale'} Bubble (z. B. <code>5+5+4</code>), um die Kombinatorik-Tabelle zu füllen.</p>
     </section>`;
@@ -293,7 +300,7 @@ function renderMatrixSection(state: StoreState, orient: Orientation): string {
   return `<section class="card matrix-card">
     <div class="card-head">
       <h2>Kombinatorik-Matrix</h2>
-      <span class="orient-badge ${orient === 'H' ? 'is-h' : 'is-v'}">${orient === 'H' ? `Horizontal · ${doc.setup.rows} Z` : `Vertikal · ${doc.setup.cols} S`}</span>
+      ${badgeHtml}
     </div>
 
     <div class="scenario-tabs-bar">
@@ -319,7 +326,7 @@ export function renderBubblesView(
 ): void {
   const { doc, filter, activeBubbleId, activeOrientation } = state;
   const orientations: readonly Orientation[] =
-    activeOrientation === 'both' ? ['H', 'V'] : [activeOrientation];
+    activeOrientation === 'both' ? ['V', 'H'] : [activeOrientation];
   const linkedIds = new Set<string>();
   for (const l of doc.links) {
     linkedIds.add(l.hWordId);
@@ -358,7 +365,7 @@ export function renderBubblesView(
 
   const headingLabel =
     activeOrientation === 'both'
-      ? '2. Bubbles (H + V)'
+      ? '2. Bubbles (V + H)'
       : activeOrientation === 'H'
         ? '2. Horizontale Bubbles'
         : '2. Vertikale Bubbles';
@@ -396,7 +403,7 @@ export function renderBubblesView(
       <p class="muted small multiset-hint">Bubbles sind ungeordnete Multimengen (z. B. <code>5+5+4</code> = <code>4+5+5</code>). Die Reihenfolge wählst du pro Zeile/Spalte in <strong>4. Placement</strong>.</p>
     </section>
 
-    ${orientations.map((o) => renderMatrixSection(state, o)).join('')}
+    ${orientations.map((o) => renderMatrixSection(state, o, orientations.length > 1)).join('')}
   </div>`;
 
   const patternInput = container.querySelector<HTMLInputElement>('#bubbles-pattern-input');

@@ -47,6 +47,7 @@ import {
   toggleHBarrier,
   toggleLineBubbleExclusion,
   toggleLineBubbleOrderExclusion,
+  toggleOrientationFacet,
   toggleVBarrier,
   toggleWordPlacementExclusion,
   undo,
@@ -302,13 +303,19 @@ describe('puzzleStore lifecycle', () => {
     expect(s.cellCharPosH).toBe(3);
   });
 
-  it('switches activeOrientation between H and V', () => {
+  it('toggles activeOrientation as a 2-button filter-facet defaulting to unfiltered both', () => {
     let s = createInitialStore(createPreset168());
-    expect(s.activeOrientation).toBe('H');
-    s = setActiveOrientation(s, 'V');
+    expect(s.activeOrientation).toBe('both');
+    s = toggleOrientationFacet(s, 'V');
     expect(s.activeOrientation).toBe('V');
-    s = setActiveOrientation(s, 'H');
+    s = toggleOrientationFacet(s, 'H');
     expect(s.activeOrientation).toBe('H');
+    s = toggleOrientationFacet(s, 'H');
+    expect(s.activeOrientation).toBe('both');
+    s = toggleOrientationFacet(s, 'V');
+    expect(s.activeOrientation).toBe('V');
+    s = toggleOrientationFacet(s, 'V');
+    expect(s.activeOrientation).toBe('both');
   });
 
   it('manages additive line-bubble and word-placement exclusions with undo and branch support', () => {
@@ -424,7 +431,7 @@ describe('puzzleStore lifecycle', () => {
     s = setCellCharPos(s, 'H', 2);
     s = setCellCharPos(s, 'V', 3);
 
-    s = setActiveOrientation(s, 'V');
+    s = toggleOrientationFacet(s, 'V');
     expect(s.activeOrientation).toBe('V');
     expect(s.step).toBe('placement');
     expect(s.selectedCell).toEqual([4, 6]);
@@ -433,12 +440,12 @@ describe('puzzleStore lifecycle', () => {
     expect(s.cellCharPosV).toBe(3);
 
     s = setMatrixPermTarget(s, { orientation: 'V', lineIndex: 2, bubbleId: 'bv' });
-    s = setActiveOrientation(s, 'both');
+    s = toggleOrientationFacet(s, 'V');
     expect(s.activeOrientation).toBe('both');
     expect(s.selectedCell).toEqual([4, 6]);
     expect(s.matrixPermTarget).toEqual({ orientation: 'V', lineIndex: 2, bubbleId: 'bv' });
 
-    s = setActiveOrientation(s, 'H');
+    s = toggleOrientationFacet(s, 'H');
     expect(s.activeOrientation).toBe('H');
     expect(s.selectedCell).toEqual([4, 6]);
     expect(s.matrixPermTarget).toBeNull();

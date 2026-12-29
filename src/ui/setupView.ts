@@ -119,37 +119,23 @@ export function renderSetupView(
           ${diffBadge}
         </div>
         <div class="checksum-grid">
-          <div class="checksum-box is-h">
-            <span class="checksum-label">Horizontal (H)</span>
-            <strong>${checksums.countH} Wörter · Σ ${checksums.sumH}</strong>
-            <div class="len-pill-row">${renderLengthPills(checksums.lengthCountsH, 'is-h')}</div>
-          </div>
           <div class="checksum-box is-v">
             <span class="checksum-label">Vertikal (V)</span>
             <strong>${checksums.countV} Wörter · Σ ${checksums.sumV}</strong>
             <div class="len-pill-row">${renderLengthPills(checksums.lengthCountsV, 'is-v')}</div>
           </div>
+          <div class="checksum-box is-h">
+            <span class="checksum-label">Horizontal (H)</span>
+            <strong>${checksums.countH} Wörter · Σ ${checksums.sumH}</strong>
+            <div class="len-pill-row">${renderLengthPills(checksums.lengthCountsH, 'is-h')}</div>
+          </div>
         </div>
         <div class="small muted">
-          Grenzen: <strong>${doc.setup.vBarriers.length}</strong> vertikal · <strong>${doc.setup.hBarriers.length}</strong> horizontal · Fixbuchstaben: <strong>${Object.keys(doc.setup.fixedLetters).length}</strong>
+          Grenzen: <strong>${doc.setup.hBarriers.length}</strong> vertikal · <strong>${doc.setup.vBarriers.length}</strong> horizontal · Fixbuchstaben: <strong>${Object.keys(doc.setup.fixedLetters).length}</strong>
         </div>
         ${diffsHtml}
       </section>
 
-      ${
-        activeOrientation !== 'V'
-          ? `<section class="card">
-               <div class="card-head">
-                 <h3 class="is-h-title">Horizontal (H)</h3>
-                 <span class="badge">${checksums.countH} Wörter</span>
-               </div>
-               <textarea id="setup-words-h" class="code-editor word-editor" placeholder="ARNO - BAHR - DAME …">${esc(hText)}</textarea>
-               <div class="btn-row-end">
-                 <button type="button" class="btn btn-secondary btn-sm" id="setup-apply-h">H übernehmen</button>
-               </div>
-             </section>`
-          : ''
-      }
       ${
         activeOrientation !== 'H'
           ? `<section class="card">
@@ -160,6 +146,20 @@ export function renderSetupView(
                <textarea id="setup-words-v" class="code-editor word-editor" placeholder="ALS - ATEM - DAHEIM …">${esc(vText)}</textarea>
                <div class="btn-row-end">
                  <button type="button" class="btn btn-secondary btn-sm" id="setup-apply-v">V übernehmen</button>
+               </div>
+             </section>`
+          : ''
+      }
+      ${
+        activeOrientation !== 'V'
+          ? `<section class="card">
+               <div class="card-head">
+                 <h3 class="is-h-title">Horizontal (H)</h3>
+                 <span class="badge">${checksums.countH} Wörter</span>
+               </div>
+               <textarea id="setup-words-h" class="code-editor word-editor" placeholder="ARNO - BAHR - DAME …">${esc(hText)}</textarea>
+               <div class="btn-row-end">
+                 <button type="button" class="btn btn-secondary btn-sm" id="setup-apply-h">H übernehmen</button>
                </div>
              </section>`
           : ''

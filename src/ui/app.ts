@@ -1,6 +1,6 @@
 import { buildAlignPiece, hasAnyPossibleAlignment } from '../model/clusters.ts';
 import { checkVictory } from '../model/conflicts.ts';
-import type { AppStep, ClaimCertainty, OrientationFacet } from '../model/types.ts';
+import type { AppStep, ClaimCertainty, Orientation } from '../model/types.ts';
 import {
   addWordLink,
   appendBubbleSlot,
@@ -34,7 +34,6 @@ import {
   restoreBranch,
   serializeDocument,
   setActiveBubbleId,
-  setActiveOrientation,
   setActiveScenario,
   setCellCharPos,
   setClaimMode,
@@ -59,6 +58,7 @@ import {
   toggleHBarrier,
   toggleLineBubbleExclusion,
   toggleLineBubbleOrderExclusion,
+  toggleOrientationFacet,
   toggleVBarrier,
   toggleWordPlacementExclusion,
   undo,
@@ -161,7 +161,7 @@ export function mountApp(root: HTMLElement): void {
     const countV = state.doc.setup.words.filter((w) => w.orientation === 'V').length;
     const progressBadge = victory.solved
       ? `<span class="badge badge-ok">✓ Gelöst!</span>`
-      : `<span class="badge ${victory.conflictCount > 0 ? 'badge-err' : ''}">H ${victory.placedH}/${victory.totalH} · V ${victory.placedV}/${victory.totalV}</span>`;
+      : `<span class="badge ${victory.conflictCount > 0 ? 'badge-err' : ''}">V ${victory.placedV}/${victory.totalV} · H ${victory.placedH}/${victory.totalH}</span>`;
 
     const stepBtn = (step: AppStep, label: string): string =>
       `<button type="button" class="phase-pill ${state.step === step ? 'is-active' : ''}" data-step="${step}">${label}</button>`;
@@ -205,18 +205,14 @@ export function mountApp(root: HTMLElement): void {
         </div>
       </header>
 
-      <div class="global-orient-bar" role="tablist" aria-label="Globale Ausrichtung">
-        <button type="button" role="tab" aria-selected="${state.activeOrientation === 'H'}" class="global-orient-btn is-h ${state.activeOrientation === 'H' ? 'is-active' : ''}" data-global-orient="H">
-          <span>Horizontal</span>
-          <span class="orient-tab-meta">${state.doc.setup.rows} Z · ${countH} W</span>
+      <div class="global-orient-bar" role="group" aria-label="Ausrichtungs-Filter">
+        <button type="button" aria-pressed="${state.activeOrientation === 'V'}" class="global-orient-btn is-v ${state.activeOrientation === 'V' ? 'is-active' : ''}" data-toggle-orient="V">
+          <span>Vertikal (${state.doc.setup.rows})</span>
+          <span class="orient-tab-meta">${countV} W</span>
         </button>
-        <button type="button" role="tab" aria-selected="${state.activeOrientation === 'both'}" class="global-orient-btn is-both ${state.activeOrientation === 'both' ? 'is-active' : ''}" data-global-orient="both">
-          <span>H + V</span>
-          <span class="orient-tab-meta">${state.doc.setup.rows}×${state.doc.setup.cols} · ${countH + countV} W</span>
-        </button>
-        <button type="button" role="tab" aria-selected="${state.activeOrientation === 'V'}" class="global-orient-btn is-v ${state.activeOrientation === 'V' ? 'is-active' : ''}" data-global-orient="V">
-          <span>Vertikal</span>
-          <span class="orient-tab-meta">${state.doc.setup.cols} S · ${countV} W</span>
+        <button type="button" aria-pressed="${state.activeOrientation === 'H'}" class="global-orient-btn is-h ${state.activeOrientation === 'H' ? 'is-active' : ''}" data-toggle-orient="H">
+          <span>Horizontal (${state.doc.setup.cols})</span>
+          <span class="orient-tab-meta">${countH} W</span>
         </button>
       </div>
 
@@ -232,9 +228,9 @@ export function mountApp(root: HTMLElement): void {
       ${state.notice ? `<div class="notice-bar">${esc(state.notice)}</div>` : ''}
     </div>`;
 
-    root.querySelectorAll<HTMLButtonElement>('[data-global-orient]').forEach((btn) => {
+    root.querySelectorAll<HTMLButtonElement>('[data-toggle-orient]').forEach((btn) => {
       btn.addEventListener('click', () =>
-        update(setActiveOrientation(state, btn.dataset['globalOrient'] as OrientationFacet), false),
+        update(toggleOrientationFacet(state, btn.dataset['toggleOrient'] as Orientation), false),
       );
     });
 

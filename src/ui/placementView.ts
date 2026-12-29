@@ -394,7 +394,7 @@ function renderLogicMatrixTable(
   );
   const subHead = showHeader
     ? `<div class="lm-section-head">
-         <span class="orient-badge ${orient === 'H' ? 'is-h' : 'is-v'}">${orient === 'H' ? `Horizontal · ${lineCount} Z` : `Vertikal · ${lineCount} S`}</span>
+         <span class="orient-badge ${orient === 'H' ? 'is-h' : 'is-v'}">${orient === 'H' ? 'Horizontal' : 'Vertikal'}</span>
        </div>`
     : '';
 
@@ -592,7 +592,7 @@ export function renderPlacementView(
   const clusters = buildAnchorClusters(doc.setup.words, doc.links);
 
   const visibleOrientations: readonly Orientation[] =
-    activeOrientation === 'both' ? ['H', 'V'] : [activeOrientation];
+    activeOrientation === 'both' ? ['V', 'H'] : [activeOrientation];
   const orientBubblesCount = doc.bubbles.filter((b) =>
     visibleOrientations.includes(b.orientation),
   ).length;
@@ -650,7 +650,9 @@ export function renderPlacementView(
     : '';
 
   const wordsInSelectedCell = selectedCell
-    ? (evalState.letters[`${selectedCell[0]},${selectedCell[1]}`] ?? [])
+    ? [...(evalState.letters[`${selectedCell[0]},${selectedCell[1]}`] ?? [])].sort((a, b) =>
+        a.orientation === b.orientation ? 0 : a.orientation === 'V' ? -1 : 1,
+      )
     : [];
 
   let coupleCandidate: { readonly label: string } | null = null;
@@ -719,7 +721,7 @@ export function renderPlacementView(
   const cellTabHtml = !selectedCell
     ? `<div class="empty-hint">
          <p><strong>Tippe auf eine Zelle im Gitter</strong>, um Zeichenstelle, Bubbles, Permutationen und Wort-Kandidaten zu sehen.</p>
-         <p class="muted small">Die Ansicht wechselst du oben global zwischen <strong>Horizontal</strong>, <strong>H + V</strong> und <strong>Vertikal</strong>. Mit <strong>×</strong> rechts am Chip (oder Rechtsklick) streichst du Weltlinien.</p>
+         <p class="muted small">Oben filterst du auf <strong>Vertikal</strong> oder <strong>Horizontal</strong> — erneutes Antippen hebt den Filter auf und zeigt beide. Mit <strong>×</strong> rechts am Chip (oder Rechtsklick) streichst du Weltlinien.</p>
        </div>
        ${clusterChipsHtml}`
     : `<div class="cell-inspector">
@@ -777,8 +779,8 @@ export function renderPlacementView(
       <div class="card-head">
         <h2>4. Placement</h2>
         <div class="status-pills">
-          <span class="badge ${victory.placedH === victory.totalH ? 'badge-ok' : ''}">H ${victory.placedH}/${victory.totalH}</span>
           <span class="badge ${victory.placedV === victory.totalV ? 'badge-ok' : ''}">V ${victory.placedV}/${victory.totalV}</span>
+          <span class="badge ${victory.placedH === victory.totalH ? 'badge-ok' : ''}">H ${victory.placedH}/${victory.totalH}</span>
           <span class="badge ${victory.conflictCount === 0 ? 'badge-ok' : 'badge-err'}">${victory.conflictCount === 0 ? '0 Konflikte' : `${victory.conflictCount} ${victory.conflictCount === 1 ? 'Konflikt' : 'Konflikte'}`}</span>
           <button type="button" class="btn btn-ghost btn-xs" id="placement-clear-btn" ${doc.placements.length === 0 ? 'disabled' : ''}>Gitter leeren</button>
         </div>

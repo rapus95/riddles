@@ -329,11 +329,11 @@ export function renderGridCanvas(
 
       const vEdgeHtml =
         showBarrierHitboxes && c < cols - 1
-          ? `<button type="button" class="edge-hitbox edge-v ${vBarrierSet.has(k) ? 'is-on' : ''}" data-vbarrier="${r},${c}" title="Grenze zwischen S${c + 1} und S${c + 2} umschalten" aria-label="Vertikale Grenze Z${r + 1} nach S${c + 1}"></button>`
+          ? `<button type="button" class="edge-hitbox edge-v ${vBarrierSet.has(k) ? 'is-on' : ''}" data-vbarrier="${r},${c}" title="Grenze zwischen S${c + 1} und S${c + 2} umschalten" aria-label="Horizontale Grenze Z${r + 1} nach S${c + 1}"></button>`
           : '';
       const hEdgeHtml =
         showBarrierHitboxes && r < rows - 1
-          ? `<button type="button" class="edge-hitbox edge-h ${hBarrierSet.has(k) ? 'is-on' : ''}" data-hbarrier="${r},${c}" title="Grenze zwischen Z${r + 1} und Z${r + 2} umschalten" aria-label="Horizontale Grenze nach Z${r + 1} S${c + 1}"></button>`
+          ? `<button type="button" class="edge-hitbox edge-h ${hBarrierSet.has(k) ? 'is-on' : ''}" data-hbarrier="${r},${c}" title="Grenze zwischen Z${r + 1} und Z${r + 2} umschalten" aria-label="Vertikale Grenze nach Z${r + 1} S${c + 1}"></button>`
           : '';
 
       const conflictDot = hasConflict ? `<span class="cell-conflict-dot" title="Konflikt">!</span>` : '';

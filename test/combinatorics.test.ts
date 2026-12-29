@@ -152,14 +152,14 @@ describe('bubble combinatorics helpers', () => {
       { id: 'bv', orientation: 'V', slots: [4, 4, 4] },
     ];
     const sorted = sortBubblesCanonical(unsorted);
-    expect(sorted.map((b) => b.slots)).toEqual([
-      [7, 7],
-      [6, 5, 3],
-      [6, 4, 4],
-      [5, 5, 4],
-      [4, 4, 4, 2],
-      [],
-      [4, 4, 4],
+    expect(sorted.map((b) => [b.orientation, b.slots])).toEqual([
+      ['V', [4, 4, 4]],
+      ['H', [7, 7]],
+      ['H', [6, 5, 3]],
+      ['H', [6, 4, 4]],
+      ['H', [5, 5, 4]],
+      ['H', [4, 4, 4, 2]],
+      ['H', []],
     ]);
   });
 });

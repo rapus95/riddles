@@ -130,7 +130,7 @@ export function createInitialStore(setup?: PuzzleSetup): StoreState {
     cellCharPosV: null,
     activeScenarioIdH: null,
     activeScenarioIdV: null,
-    activeOrientation: 'H',
+    activeOrientation: 'both',
     notice: null,
   };
 }
@@ -408,6 +408,15 @@ export function setActiveOrientation(
     activeOrientation: orientation,
     ...(keepPermTarget ? {} : { matrixPermTarget: null }),
   };
+}
+
+export function toggleOrientationFacet(
+  state: StoreState,
+  orientation: Orientation,
+): StoreState {
+  const next: OrientationFacet =
+    state.activeOrientation === orientation ? 'both' : orientation;
+  return setActiveOrientation(state, next);
 }
 
 export function openAlignDialog(

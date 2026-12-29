@@ -40,7 +40,7 @@ export function sortBubblesCanonical(
 ): readonly CombinatoricsBubble[] {
   return [...bubbles].sort((a, b) => {
     if (a.orientation !== b.orientation) {
-      return a.orientation === 'H' ? -1 : 1;
+      return a.orientation === 'V' ? -1 : 1;
     }
     const cmp = compareBubbleMultisets(a.slots, b.slots);
     if (cmp !== 0) return cmp;
