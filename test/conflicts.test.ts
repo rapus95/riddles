@@ -519,7 +519,7 @@ describe('multiset evaluation, per-line orders, and worldline exclusions', () =>
     expect(computeGridPencilMarks(docPlaced, 'H').get('2,0')).toBeUndefined();
   });
 
-  it('sorts getCellSlotOptions deterministically by (length asc, lex) and jointly filters lengths with charPos', () => {
+  it('sorts getCellSlotOptions deterministically by (length asc, lex) and supports negative end-alignment', () => {
     const base = createDocumentFromSetup(createPreset168());
     const doc: PuzzleDocument = { ...base, links: [{ id: 'l1', hWordId: 'H:DEMUT', vWordId: 'V:DAHEIM', hIndex: 0, vIndex: 0 }] };
     // Row 5 (no barriers, no bubbles), col 0: open candidates must be sorted 4er lex before 5er lex before 6er before 7er
@@ -537,11 +537,35 @@ describe('multiset evaluation, per-line orders, and worldline exclusions', () =>
       ).toBe(true);
     }
 
-    // Joint filter: charPos=2 AND lengths=[4, 5]
-    const filtered = getCellSlotOptions(doc, 5, 2, 'H', '', 2, [4, 5]);
-    expect(filtered.candidates.length).toBeGreaterThan(0);
-    expect(filtered.candidates.every((c) => c.word.length === 4 || c.word.length === 5)).toBe(true);
-    expect(filtered.candidates.every((c) => c.startCol === 1)).toBe(true);
+    // Negative charPos -1 at Z10·S4 (row 9, col 3, fixed 'R'): last letter lands on col 3
+    const end1 = getCellSlotOptions(base, 9, 3, 'H', '', -1);
+    expect(end1.charPos1Based).toBe(-1);
+    const bahrEnd = end1.candidates.find((c) => c.word.id === 'H:BAHR');
+    expect(bahrEnd?.startCol).toBe(0);
+    expect(bahrEnd?.severity).toBe('none');
+    // 5-letter H word with -1 at col 3 -> startCol = -1 (hard out_of_bounds)
+    const darreEnd = end1.candidates.find((c) => c.word.id === 'H:DARRE');
+    expect(darreEnd?.startCol).toBe(-1);
+    expect(darreEnd?.severity).toBe('hard');
+
+    // Negative charPos -3 at Z5·S3 (row 4, col 2): 3rd-from-last lands on col 2 -> word ends at col 4 (flush with barrier 4,4!)
+    const end3 = getCellSlotOptions(base, 4, 2, 'H', '', -3);
+    expect(end3.charPos1Based).toBe(-3);
+    for (const c of end3.candidates) {
+      expect(c.startCol + c.word.length - 1).toBe(4);
+    }
+    const darre3 = end3.candidates.find((c) => c.word.id === 'H:DARRE');
+    expect(darre3?.startCol).toBe(0);
+    expect(darre3?.severity).toBe('none');
+    const arno3 = end3.candidates.find((c) => c.word.id === 'H:ARNO');
+    expect(arno3?.startCol).toBe(1);
+    expect(arno3?.severity).toBe('none');
+
+    // Vertical negative charPos -1 at Z12·S1 (row 11, col 0): last letter lands on row 11
+    const vEnd1 = getCellSlotOptions(base, 11, 0, 'V', '', -1);
+    for (const c of vEnd1.candidates) {
+      expect(c.startRow + c.word.length - 1).toBe(11);
+    }
   });
 
   it('couples getActiveSlotCells strictly to the active OrientationFacet', () => {

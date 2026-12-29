@@ -829,8 +829,8 @@ export function getCellSlotOptions(
   orientation: Orientation,
   pattern = '',
   charPos1Based: number | null = null,
-  lengths: readonly number[] = [],
 ): CellSlotOptionResult {
+  const effectiveCharPos = charPos1Based === 0 ? null : charPos1Based;
   const lineIndex = orientation === 'H' ? row : col;
   const pos = orientation === 'H' ? col : row;
   const bubbleId =
@@ -842,14 +842,14 @@ export function getCellSlotOptions(
   let slotStart: number | null = null;
   let slotIndex: number | null = null;
 
-  if (activeSlots && charPos1Based === null) {
+  if (activeSlots && effectiveCharPos === null) {
     const slot = getSlotsRanges(activeSlots).find((s) => pos >= s.start && pos <= s.end) ?? null;
     if (slot) {
       slotLength = slot.length;
       slotStart = slot.start;
       slotIndex = slot.slotIndex;
     }
-  } else if (!activeSlots && charPos1Based === null) {
+  } else if (!activeSlots && effectiveCharPos === null) {
     const pin = (doc.pinnedSlots ?? []).find(
       (p) =>
         p.orientation === orientation &&
@@ -867,9 +867,8 @@ export function getCellSlotOptions(
   const placedIds = new Set(doc.placements.map((p) => p.wordId));
   const pool = doc.setup.words.filter((w) => {
     if (w.orientation !== orientation) return false;
-    if (lengths.length > 0 && !lengths.includes(w.length)) return false;
-    if (charPos1Based !== null) {
-      if (w.length < charPos1Based) return false;
+    if (effectiveCharPos !== null) {
+      if (w.length < Math.abs(effectiveCharPos)) return false;
     } else if (slotLength !== null && w.length !== slotLength) {
       return false;
     }
@@ -878,16 +877,22 @@ export function getCellSlotOptions(
   });
 
   const candidates: PlacementCandidate[] = pool.map((w) => {
+    const offsetFromStart =
+      effectiveCharPos === null
+        ? null
+        : effectiveCharPos > 0
+          ? effectiveCharPos - 1
+          : w.length + effectiveCharPos; // z. B. -1 => w.length - 1 (letztes Zeichen), -3 => w.length - 3
     const startRow =
       orientation === 'H'
         ? row
-        : charPos1Based !== null
-          ? row - (charPos1Based - 1)
+        : offsetFromStart !== null
+          ? row - offsetFromStart
           : (slotStart ?? row);
     const startCol =
       orientation === 'H'
-        ? charPos1Based !== null
-          ? col - (charPos1Based - 1)
+        ? offsetFromStart !== null
+          ? col - offsetFromStart
           : (slotStart ?? col)
         : col;
     const baseCand = evaluatePlacementCandidate(doc, w.id, startRow, startCol);
@@ -922,7 +927,7 @@ export function getCellSlotOptions(
     slotLength,
     slotStart,
     slotIndex,
-    charPos1Based,
+    charPos1Based: effectiveCharPos,
     bubble,
     candidates,
   };

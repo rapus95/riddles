@@ -7,13 +7,16 @@ import {
   getCellSlotOptions,
 } from '../model/conflicts.ts';
 import { getLinePinnableSlots, summarizeLineWorldlines } from '../model/exclusions.ts';
-import type {
-  BubblePermutationStatus,
-  ClaimCertainty,
-  Orientation,
-  PlacementCandidate,
-  WordEntry,
-  WordFilter,
+import {
+  cellKey,
+  type BubblePermutationStatus,
+  type ClaimCertainty,
+  type GridEvaluation,
+  type Orientation,
+  type PlacementCandidate,
+  type PuzzleDocument,
+  type WordEntry,
+  type WordFilter,
 } from '../model/types.ts';
 import type {
   MatrixPermTarget,
@@ -29,8 +32,6 @@ export type PlacementViewCallbacks = {
   readonly onSelectCell: (row: number, col: number) => void;
   readonly onSetPlacementTab: (tab: PlacementDrawerTab) => void;
   readonly onSetCharPos: (orientation: Orientation, charPos: number | null) => void;
-  readonly onToggleCellLength: (orientation: Orientation, length: number) => void;
-  readonly onClearCellLengths: (orientation: Orientation) => void;
   readonly onAssignLineBubble: (
     orientation: Orientation,
     lineIndex: number,
@@ -277,42 +278,107 @@ function renderBubblePickerForLine(
   return { html, meta };
 }
 
-function renderCharPosButtons(
+function renderAlignmentRuler(
+  doc: PuzzleDocument,
+  evalState: GridEvaluation,
+  selectedCell: readonly [number, number],
   orientation: Orientation,
   maxLen: number,
   activePos: number | null,
 ): string {
-  const buttons = [
-    `<button type="button" class="pos-btn ${activePos === null ? 'is-active' : ''}" data-char-pos="${orientation}:auto">Auto</button>`,
-  ];
-  for (let i = 1; i <= maxLen; i += 1) {
-    buttons.push(
-      `<button type="button" class="pos-btn ${activePos === i ? 'is-active' : ''}" data-char-pos="${orientation}:${i}">${i}</button>`,
-    );
-  }
-  return `<div class="char-pos-row">
-    <span class="muted small">Stelle:</span>
-    <div class="char-pos-btns">${buttons.join('')}</div>
-  </div>`;
-}
+  const [selRow, selCol] = selectedCell;
+  const { rows, cols } = doc.setup;
+  const barrierSet = new Set(
+    orientation === 'H' ? doc.setup.hBarriers : doc.setup.vBarriers,
+  );
+  const colTemplate = `repeat(${maxLen}, minmax(24px, 1fr))`;
 
-function renderLengthFilterButtons(
-  orientation: Orientation,
-  availableLengths: readonly number[],
-  activeLengths: readonly number[],
-): string {
-  if (availableLengths.length === 0) return '';
-  const buttons = [
-    `<button type="button" class="pos-btn ${activeLengths.length === 0 ? 'is-active' : ''}" data-cell-len-clear="${orientation}">Alle</button>`,
-  ];
-  for (const len of availableLengths) {
-    buttons.push(
-      `<button type="button" class="pos-btn ${activeLengths.includes(len) ? 'is-active' : ''}" data-cell-len="${orientation}:${len}">${len}</button>`,
-    );
-  }
-  return `<div class="char-pos-row">
-    <span class="muted small">Länge:</span>
-    <div class="char-pos-btns">${buttons.join('')}</div>
+  const renderSlotCell = (
+    posVal: number,
+    slotIndex: number,
+    showBoard: boolean,
+    delta: number,
+  ): string => {
+    const isActiveSlot = activePos === posVal;
+    const classes = ['pos-ruler-slot'];
+    let text = '';
+    let title =
+      posVal > 0
+        ? `An Stelle ${posVal} vom Wortanfang ausrichten`
+        : `An Stelle ${posVal} (${Math.abs(posVal)}. von hinten) ausrichten`;
+
+    if (isActiveSlot) {
+      classes.push('is-active-pos');
+      title += ' (erneut tippen → Auto)';
+    }
+
+    if (showBoard) {
+      const br = orientation === 'H' ? selRow : selRow + delta;
+      const bc = orientation === 'H' ? selCol + delta : selCol;
+      if (br < 0 || br >= rows || bc < 0 || bc >= cols) {
+        classes.push('is-oob');
+        text = '·';
+        title += ' · außerhalb des Gitters';
+      } else {
+        const k = cellKey(br, bc);
+        const entries = evalState.letters[k] ?? [];
+        const sameOrient = entries.find((e) => e.orientation === orientation);
+        const placedLetter = sameOrient?.letter ?? entries[0]?.letter;
+        const fixedLetter = doc.setup.fixedLetters[k];
+        text = placedLetter ?? fixedLetter ?? '';
+        if (fixedLetter && (!placedLetter || placedLetter === fixedLetter)) {
+          classes.push('is-fixed');
+        }
+        if (delta === 0) {
+          classes.push('is-selected');
+        }
+        if (slotIndex < maxLen - 1 && barrierSet.has(k)) {
+          classes.push('has-board-barrier');
+        }
+      }
+    }
+
+    return `<button type="button" class="${classes.join(' ')}" data-char-pos="${orientation}:${posVal}" data-char-active="${isActiveSlot ? '1' : '0'}" title="${esc(title)}" aria-pressed="${isActiveSlot}">${esc(text)}</button>`;
+  };
+
+  const forwardActive = activePos !== null && activePos > 0;
+  const backwardActive = activePos !== null && activePos < 0;
+
+  const forwardSlotsHtml = Array.from({ length: maxLen }, (_, idx) => {
+    const posVal = idx + 1;
+    const delta = forwardActive ? posVal - activePos : 0;
+    return renderSlotCell(posVal, idx, forwardActive, delta);
+  }).join('');
+
+  const numsHtml = Array.from({ length: maxLen }, (_, idx) => {
+    const fwd = idx + 1;
+    const bwd = -(maxLen - idx);
+    return `<div class="pos-ruler-num">
+      <span class="pos-num-top ${activePos === fwd ? 'is-active' : ''}">${fwd}</span>
+      <span class="pos-num-bot ${activePos === bwd ? 'is-active' : ''}">−${maxLen - idx}</span>
+    </div>`;
+  }).join('');
+
+  const backwardSlotsHtml = Array.from({ length: maxLen }, (_, idx) => {
+    const fromEnd = maxLen - idx;
+    const posVal = -fromEnd;
+    const delta = backwardActive ? -activePos - fromEnd : 0;
+    return renderSlotCell(posVal, idx, backwardActive, delta);
+  }).join('');
+
+  return `<div class="pos-ruler-wrap" aria-label="Zeichenstellen-Ausrichtung ${orientation === 'H' ? 'Horizontal' : 'Vertikal'}">
+    <button type="button" class="pos-btn pos-ruler-auto ${activePos === null ? 'is-active' : ''}" data-char-pos="${orientation}:auto" title="Automatisch (Slot / frei)">Auto</button>
+    <div class="pos-ruler-grid">
+      <div class="pos-ruler-row is-forward" style="grid-template-columns: ${colTemplate};" title="Vorwärts ab Wortanfang ausrichten">
+        ${forwardSlotsHtml}
+      </div>
+      <div class="pos-ruler-nums" style="grid-template-columns: ${colTemplate};">
+        ${numsHtml}
+      </div>
+      <div class="pos-ruler-row is-backward" style="grid-template-columns: ${colTemplate};" title="Rückwärts ab Wortende ausrichten">
+        ${backwardSlotsHtml}
+      </div>
+    </div>
   </div>`;
 }
 
@@ -623,8 +689,6 @@ export function renderPlacementView(
     filter,
     cellCharPosH,
     cellCharPosV,
-    cellLengthsH,
-    cellLengthsV,
     activeOrientation,
   } = state;
   const evalState = evaluateGridState(doc);
@@ -645,7 +709,6 @@ export function renderPlacementView(
     ? visibleOrientations
         .map((orient) => {
           const charPos = orient === 'H' ? cellCharPosH : cellCharPosV;
-          const activeLengths = orient === 'H' ? cellLengthsH : cellLengthsV;
           const opts = getCellSlotOptions(
             doc,
             selectedCell[0],
@@ -653,15 +716,11 @@ export function renderPlacementView(
             orient,
             filter.pattern,
             charPos,
-            activeLengths,
           );
           for (const c of opts.candidates) {
             candidateLookup.set(`${c.word.id}@${c.startRow},${c.startCol}`, c);
           }
           const orientWords = doc.setup.words.filter((w) => w.orientation === orient);
-          const availableLengths = Array.from(new Set(orientWords.map((w) => w.length))).sort(
-            (a, b) => a - b,
-          );
           const maxLen = Math.max(1, ...orientWords.map((w) => w.length));
           const lineIdx = orient === 'H' ? selectedCell[0] : selectedCell[1];
           const cellPos = orient === 'H' ? selectedCell[1] : selectedCell[0];
@@ -716,10 +775,14 @@ export function renderPlacementView(
                 ? ` · Slot ${opts.slotLength}er (ab ${axis}${(opts.slotStart ?? 0) + 1})`
                 : ` · Pin ${opts.slotLength}er (ab ${axis}${(opts.slotStart ?? 0) + 1})`
               : ' · frei';
+          const posLabel =
+            charPos !== null
+              ? ` · Stelle ${charPos > 0 ? `+${charPos}` : charPos}`
+              : slotTag;
           const title =
             orient === 'H'
-              ? `Horizontal · Z${selectedCell[0] + 1}${cellCharPosH ? ` · Stelle ${cellCharPosH}` : slotTag}`
-              : `Vertikal · S${selectedCell[1] + 1}${cellCharPosV ? ` · Stelle ${cellCharPosV}` : slotTag}`;
+              ? `Horizontal · Z${selectedCell[0] + 1}${posLabel}`
+              : `Vertikal · S${selectedCell[1] + 1}${posLabel}`;
           return `<section class="slot-section ${orient === 'H' ? 'is-h' : 'is-v'}">
             <div class="slot-section-head">
               <strong class="${orient === 'H' ? 'is-h-title' : 'is-v-title'}">${title}</strong>
@@ -729,8 +792,7 @@ export function renderPlacementView(
                 ${opts.bubble ? `<button type="button" class="btn btn-ghost btn-xs" data-clear-line-btn="${orient}:${lineIdx}">Bubble ×</button>` : ''}
               </div>
             </div>
-            ${renderCharPosButtons(orient, maxLen, charPos)}
-            ${renderLengthFilterButtons(orient, availableLengths, activeLengths)}
+            ${renderAlignmentRuler(doc, evalState, selectedCell, orient, maxLen, charPos)}
             ${bPicker.html}
             ${pinRowHtml}
             ${cList.html}
@@ -1009,21 +1071,12 @@ export function renderPlacementView(
   container.querySelectorAll<HTMLButtonElement>('[data-char-pos]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const [orient, raw] = (btn.dataset['charPos'] ?? '').split(':');
-      if (orient) cb.onSetCharPos(orient as Orientation, raw === 'auto' ? null : Number(raw));
-    });
-  });
-
-  container.querySelectorAll<HTMLButtonElement>('[data-cell-len]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const [orient, raw] = (btn.dataset['cellLen'] ?? '').split(':');
-      if (orient && raw) cb.onToggleCellLength(orient as Orientation, Number(raw));
-    });
-  });
-
-  container.querySelectorAll<HTMLButtonElement>('[data-cell-len-clear]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const orient = btn.dataset['cellLenClear'] as Orientation | undefined;
-      if (orient) cb.onClearCellLengths(orient);
+      if (!orient) return;
+      if (raw === 'auto' || btn.dataset['charActive'] === '1') {
+        cb.onSetCharPos(orient as Orientation, null);
+      } else {
+        cb.onSetCharPos(orient as Orientation, Number(raw));
+      }
     });
   });
 

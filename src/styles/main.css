@@ -2475,6 +2475,123 @@ textarea:focus {
   color: var(--selected-fg);
 }
 
+/* Forward / Backward Alignment Ruler */
+.pos-ruler-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pos-ruler-auto {
+  flex: 0 0 auto;
+  align-self: stretch;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  padding: 4px 8px;
+}
+
+.pos-ruler-grid {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.pos-ruler-row {
+  display: grid;
+  border-radius: 5px;
+  overflow: hidden;
+  border: 1px solid var(--grid-cell-border);
+  background: var(--grid-bg);
+}
+
+.pos-ruler-row.is-forward {
+  border-left: 4px solid var(--fg);
+}
+
+.pos-ruler-row.is-backward {
+  border-right: 4px solid var(--fg);
+}
+
+.pos-ruler-slot {
+  position: relative;
+  min-width: 0;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-right: 1px solid var(--grid-cell-border);
+  background: var(--grid-cell-bg);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 0.84rem;
+  font-weight: 600;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.08s ease;
+}
+
+.pos-ruler-slot:last-child {
+  border-right: none;
+}
+
+.pos-ruler-slot:hover {
+  background: var(--grid-cell-hover);
+}
+
+.pos-ruler-slot.is-active-pos {
+  background: var(--selected-bg);
+  box-shadow: inset 0 0 0 1.5px var(--selected-color);
+}
+
+.pos-ruler-slot.is-selected {
+  background: var(--selected-bg-strong);
+  box-shadow: inset 0 0 0 2px var(--selected-color);
+  z-index: 1;
+}
+
+.pos-ruler-slot.is-fixed {
+  color: var(--correct-color);
+  font-weight: 700;
+}
+
+.pos-ruler-slot.is-oob {
+  opacity: 0.25;
+  color: var(--muted);
+}
+
+.pos-ruler-slot.has-board-barrier {
+  border-right: 3px solid var(--fg) !important;
+}
+
+.pos-ruler-nums {
+  display: grid;
+  padding: 0 4px;
+}
+
+.pos-ruler-num {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  font-weight: 700;
+  line-height: 1.15;
+  color: var(--muted);
+}
+
+.pos-num-top.is-active,
+.pos-num-bot.is-active {
+  color: var(--selected-fg);
+  font-weight: 900;
+}
+
 .candidate-item.is-soft-conflict,
 .inline-bubble-btn.is-soft-conflict {
   background: rgb(var(--conflict-rgb) / 0.16);

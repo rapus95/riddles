@@ -71,8 +71,6 @@ export type StoreState = {
   readonly crossToggleLengths: readonly number[];
   readonly cellCharPosH: number | null;
   readonly cellCharPosV: number | null;
-  readonly cellLengthsH: readonly number[];
-  readonly cellLengthsV: readonly number[];
   readonly activeScenarioIdH: string | null;
   readonly activeScenarioIdV: string | null;
   readonly activeOrientation: OrientationFacet;
@@ -131,8 +129,6 @@ export function createInitialStore(setup?: PuzzleSetup): StoreState {
     crossToggleLengths: [],
     cellCharPosH: null,
     cellCharPosV: null,
-    cellLengthsH: [],
-    cellLengthsV: [],
     activeScenarioIdH: null,
     activeScenarioIdV: null,
     activeOrientation: 'both',
@@ -394,32 +390,10 @@ export function setCellCharPos(
   orientation: Orientation,
   charPos: number | null,
 ): StoreState {
+  const normalized = charPos === 0 ? null : charPos;
   return orientation === 'H'
-    ? { ...state, cellCharPosH: charPos }
-    : { ...state, cellCharPosV: charPos };
-}
-
-export function toggleCellLength(
-  state: StoreState,
-  orientation: Orientation,
-  length: number,
-): StoreState {
-  const prev = orientation === 'H' ? state.cellLengthsH : state.cellLengthsV;
-  const next = prev.includes(length)
-    ? prev.filter((l) => l !== length)
-    : [...prev, length].sort((a, b) => a - b);
-  return orientation === 'H'
-    ? { ...state, cellLengthsH: next }
-    : { ...state, cellLengthsV: next };
-}
-
-export function clearCellLengths(
-  state: StoreState,
-  orientation: Orientation,
-): StoreState {
-  return orientation === 'H'
-    ? { ...state, cellLengthsH: [] }
-    : { ...state, cellLengthsV: [] };
+    ? { ...state, cellCharPosH: normalized }
+    : { ...state, cellCharPosV: normalized };
 }
 
 export function setActiveOrientation(

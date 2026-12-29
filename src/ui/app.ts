@@ -6,7 +6,6 @@ import {
   appendBubbleSlot,
   assignLineBubble,
   clearAllPlacements,
-  clearCellLengths,
   clearCrossToggles,
   clearLineBubble,
   closeAlignDialog,
@@ -54,7 +53,6 @@ import {
   setStep,
   setVerticalWordLayout,
   setWordList,
-  toggleCellLength,
   toggleCrossLength,
   toggleCrossLetter,
   toggleExpandedPermBubble,
@@ -389,8 +387,6 @@ export function mountApp(root: HTMLElement): void {
           onSelectCell: (r, c) => update(setSelectedCell(state, [r, c], true), false),
           onSetPlacementTab: (tab) => update(setPlacementTab(state, tab), false),
           onSetCharPos: (orient, pos) => update(setCellCharPos(state, orient, pos), false),
-          onToggleCellLength: (orient, length) => update(toggleCellLength(state, orient, length), false),
-          onClearCellLengths: (orient) => update(clearCellLengths(state, orient), false),
           onAssignLineBubble: (orient, idx, bId, explicitOrder) => {
             update(assignLineBubble(state, orient, idx, bId, explicitOrder));
             showNotice(`Bubble auf ${orient === 'H' ? 'Z' : 'S'}${idx + 1} gesetzt`);

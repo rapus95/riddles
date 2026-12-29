@@ -4,7 +4,6 @@ import {
   addWordLink,
   appendBubbleSlot,
   assignLineBubble,
-  clearCellLengths,
   clearCrossToggles,
   clearLineBubble,
   closeAlignDialog,
@@ -43,7 +42,6 @@ import {
   setSelectedCell,
   setStep,
   setVerticalWordLayout,
-  toggleCellLength,
   toggleCrossLength,
   toggleCrossLetter,
   toggleExpandedPermBubble,
@@ -322,7 +320,7 @@ describe('puzzleStore lifecycle', () => {
     expect(s.activeOrientation).toBe('both');
   });
 
-  it('flips activeOrientation between V and H, manages cellLengths, and removes coupled clusters', () => {
+  it('flips activeOrientation between V and H, handles negative charPos, and removes coupled clusters', () => {
     let s = createInitialStore(createPreset168());
     expect(s.activeOrientation).toBe('both');
     s = flipOrientationFacet(s);
@@ -332,13 +330,10 @@ describe('puzzleStore lifecycle', () => {
     s = flipOrientationFacet(s);
     expect(s.activeOrientation).toBe('V');
 
-    s = toggleCellLength(s, 'H', 5);
-    s = toggleCellLength(s, 'H', 4);
-    expect(s.cellLengthsH).toEqual([4, 5]);
-    s = toggleCellLength(s, 'H', 5);
-    expect(s.cellLengthsH).toEqual([4]);
-    s = clearCellLengths(s, 'H');
-    expect(s.cellLengthsH).toEqual([]);
+    s = setCellCharPos(s, 'H', -3);
+    expect(s.cellCharPosH).toBe(-3);
+    s = setCellCharPos(s, 'H', 0);
+    expect(s.cellCharPosH).toBeNull();
 
     // Coupled cluster removal (BAHR x EBEN)
     s = addWordLink(s, 'H:BAHR', 'V:EBEN', 1, 1);
