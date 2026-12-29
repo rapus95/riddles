@@ -18,8 +18,8 @@ export function createPreset168(): PuzzleSetup {
       '9,3': 'R',
       '10,10': 'E',
     },
-    vBarriers: ['0,3', '4,4'],
-    hBarriers: ['3,1'],
+    vBarriers: ['3,1'],
+    hBarriers: ['0,3', '4,4'],
     words: [
       ...parseWordList(PRESET_168_H, 'H'),
       ...parseWordList(PRESET_168_V, 'V'),
@@ -44,8 +44,8 @@ export function createMiniDemo(): PuzzleSetup {
       '0,0': 'B',
       '2,2': 'E',
     },
-    vBarriers: ['2,1'],
-    hBarriers: [],
+    vBarriers: [],
+    hBarriers: ['2,1'],
     words: [
       ...parseWordList('BALL - ARIA - LI - ED - LADE', 'H'),
       ...parseWordList('BALL - ARIA - LIED - LADE', 'V'),
@@ -82,7 +82,7 @@ export function createEmptySetup(rows = 12, cols = 14): PuzzleSetup {
 
 export function createDocumentFromSetup(setup: PuzzleSetup): PuzzleDocument {
   return {
-    schemaVersion: 2,
+    schemaVersion: 3,
     setup,
     bubbles: [],
     links: [],

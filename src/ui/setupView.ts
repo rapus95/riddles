@@ -131,7 +131,7 @@ export function renderSetupView(
           </div>
         </div>
         <div class="small muted">
-          Grenzen: <strong>${doc.setup.hBarriers.length}</strong> vertikal · <strong>${doc.setup.vBarriers.length}</strong> horizontal · Fixbuchstaben: <strong>${Object.keys(doc.setup.fixedLetters).length}</strong>
+          Grenzen: <strong>${doc.setup.vBarriers.length}</strong> vertikal · <strong>${doc.setup.hBarriers.length}</strong> horizontal · Fixbuchstaben: <strong>${Object.keys(doc.setup.fixedLetters).length}</strong>
         </div>
         ${diffsHtml}
       </section>

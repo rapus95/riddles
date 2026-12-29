@@ -18,9 +18,9 @@ export type PuzzleSetup = {
   readonly rows: number;
   readonly cols: number;
   readonly fixedLetters: Readonly<Record<CellKey, string>>;
-  /** Vertikale Grenze zwischen (r, c) und (r, c + 1), mit 0 <= c < cols - 1. */
+  /** Vertikale Grenze im vertikalen Wortfluss zwischen (r, c) und (r + 1, c), mit 0 <= r < rows - 1. */
   readonly vBarriers: readonly CellKey[];
-  /** Horizontale Grenze zwischen (r, c) und (r + 1, c), mit 0 <= r < rows - 1. */
+  /** Horizontale Grenze im horizontalen Wortfluss zwischen (r, c) und (r, c + 1), mit 0 <= c < cols - 1. */
   readonly hBarriers: readonly CellKey[];
   readonly words: readonly WordEntry[];
 };

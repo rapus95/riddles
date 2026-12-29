@@ -56,10 +56,10 @@ import {
 describe('puzzleStore lifecycle', () => {
   it('supports setup edits (barriers, fixed letters) with undo/redo', () => {
     let s = createInitialStore(createPreset168());
-    s = toggleVBarrier(s, 1, 1);
-    expect(s.doc.setup.vBarriers).toContain('1,1');
-    s = toggleHBarrier(s, 2, 2);
-    expect(s.doc.setup.hBarriers).toContain('2,2');
+    s = toggleHBarrier(s, 1, 1);
+    expect(s.doc.setup.hBarriers).toContain('1,1');
+    s = toggleVBarrier(s, 2, 2);
+    expect(s.doc.setup.vBarriers).toContain('2,2');
     s = setFixedLetter(s, 0, 0, 'z');
     expect(s.doc.setup.fixedLetters['0,0']).toBe('Z');
 
@@ -451,9 +451,13 @@ describe('puzzleStore lifecycle', () => {
     expect(s.matrixPermTarget).toBeNull();
   });
 
-  it('losslessly migrates legacy v1 documents with rotated duplicate bubbles to v2', () => {
+  it('losslessly migrates legacy v1 documents with rotated duplicate bubbles and swapped barriers to v3', () => {
     const legacy = {
-      setup: createPreset168(),
+      setup: {
+        ...createPreset168(),
+        vBarriers: ['0,3', '4,4'],
+        hBarriers: ['3,1'],
+      },
       bubbles: [
         { id: 'b1', orientation: 'H', slots: [5, 5, 4] },
         { id: 'b2', orientation: 'H', slots: [4, 5, 5] },
@@ -470,7 +474,9 @@ describe('puzzleStore lifecycle', () => {
 
     const migrated = deserializeDocument(JSON.stringify(legacy));
     expect(migrated).not.toBeNull();
-    expect(migrated!.schemaVersion).toBe(2);
+    expect(migrated!.schemaVersion).toBe(3);
+    expect(migrated!.setup.hBarriers).toEqual(['0,3', '4,4']);
+    expect(migrated!.setup.vBarriers).toEqual(['3,1']);
     expect(migrated!.bubbles).toEqual([{ id: 'b1', orientation: 'H', slots: [5, 5, 4] }]);
     expect(migrated!.lineBubbles.H).toEqual({ 0: 'b1', 1: 'b1', 2: 'b1' });
     expect(migrated!.lineBubbleOrders?.H).toEqual({
@@ -490,5 +496,34 @@ describe('puzzleStore lifecycle', () => {
 
     // Strictly idempotent
     expect(migrateDocument(migrated!)).toEqual(migrated);
+  });
+
+  it('migrates legacy v2 documents by swapping vBarriers and hBarriers to flow direction exactly once', () => {
+    const v2 = {
+      schemaVersion: 2,
+      setup: {
+        ...createPreset168(),
+        vBarriers: ['0,3', '4,4'],
+        hBarriers: ['3,1'],
+      },
+      bubbles: [],
+      links: [],
+      lineBubbles: { H: {}, V: {} },
+      lineBubbleOrders: { H: {}, V: {} },
+      exclusions: { lineBubbles: [], wordPlacements: [] },
+      placements: [],
+    };
+
+    const migrated = deserializeDocument(JSON.stringify(v2));
+    expect(migrated).not.toBeNull();
+    expect(migrated!.schemaVersion).toBe(3);
+    expect(migrated!.setup.hBarriers).toEqual(['0,3', '4,4']);
+    expect(migrated!.setup.vBarriers).toEqual(['3,1']);
+
+    // Idempotent: running again must NOT swap back
+    const twice = migrateDocument(migrated!);
+    expect(twice.schemaVersion).toBe(3);
+    expect(twice.setup.hBarriers).toEqual(['0,3', '4,4']);
+    expect(twice.setup.vBarriers).toEqual(['3,1']);
   });
 });

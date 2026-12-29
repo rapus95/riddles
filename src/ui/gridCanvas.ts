@@ -304,11 +304,11 @@ export function renderGridCanvas(
         else classes.push('is-ghost-ok');
       }
 
-      if (vBarrierSet.has(k)) classes.push('barrier-r');
+      if (hBarrierSet.has(k)) classes.push('barrier-r');
       else if (wordEndV.has(k)) classes.push('word-end-r');
       else if (bubbleVDividers.has(k)) classes.push('slot-div-r');
 
-      if (hBarrierSet.has(k)) classes.push('barrier-b');
+      if (vBarrierSet.has(k)) classes.push('barrier-b');
       else if (wordEndH.has(k)) classes.push('word-end-b');
       else if (bubbleHDividers.has(k)) classes.push('slot-div-b');
 
@@ -327,13 +327,13 @@ export function renderGridCanvas(
         ? `data-placed-word="${esc(primary.wordId)}" data-placed-orient="${primary.orientation}" data-placed-text="${esc(primary.text)}" data-placed-offset="${primary.grabOffset}"`
         : '';
 
-      const vEdgeHtml =
-        showBarrierHitboxes && c < cols - 1
-          ? `<button type="button" class="edge-hitbox edge-v ${vBarrierSet.has(k) ? 'is-on' : ''}" data-vbarrier="${r},${c}" title="Grenze zwischen S${c + 1} und S${c + 2} umschalten" aria-label="Horizontale Grenze Z${r + 1} nach S${c + 1}"></button>`
-          : '';
       const hEdgeHtml =
+        showBarrierHitboxes && c < cols - 1
+          ? `<button type="button" class="edge-hitbox edge-v ${hBarrierSet.has(k) ? 'is-on' : ''}" data-hbarrier="${r},${c}" title="Grenze im horizontalen Wortfluss nach Z${r + 1}·S${c + 1} umschalten" aria-label="Horizontale Grenze Z${r + 1} nach S${c + 1}"></button>`
+          : '';
+      const vEdgeHtml =
         showBarrierHitboxes && r < rows - 1
-          ? `<button type="button" class="edge-hitbox edge-h ${hBarrierSet.has(k) ? 'is-on' : ''}" data-hbarrier="${r},${c}" title="Grenze zwischen Z${r + 1} und Z${r + 2} umschalten" aria-label="Vertikale Grenze nach Z${r + 1} S${c + 1}"></button>`
+          ? `<button type="button" class="edge-hitbox edge-h ${vBarrierSet.has(k) ? 'is-on' : ''}" data-vbarrier="${r},${c}" title="Grenze im vertikalen Wortfluss nach Z${r + 1}·S${c + 1} umschalten" aria-label="Vertikale Grenze nach Z${r + 1} S${c + 1}"></button>`
           : '';
 
       const conflictDot = hasConflict ? `<span class="cell-conflict-dot" title="Konflikt">!</span>` : '';

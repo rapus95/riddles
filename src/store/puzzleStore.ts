@@ -470,11 +470,11 @@ export function resizeGrid(state: StoreState, rows: number, cols: number): Store
   }
   const vBarriers = state.doc.setup.vBarriers.filter((k) => {
     const [r, c] = k.split(',').map(Number);
-    return r !== undefined && c !== undefined && r < safeRows && c < safeCols - 1;
+    return r !== undefined && c !== undefined && r < safeRows - 1 && c < safeCols;
   });
   const hBarriers = state.doc.setup.hBarriers.filter((k) => {
     const [r, c] = k.split(',').map(Number);
-    return r !== undefined && c !== undefined && r < safeRows - 1 && c < safeCols;
+    return r !== undefined && c !== undefined && r < safeRows && c < safeCols - 1;
   });
 
   return commitDoc(
@@ -495,7 +495,7 @@ export function resizeGrid(state: StoreState, rows: number, cols: number): Store
 }
 
 export function toggleVBarrier(state: StoreState, row: number, col: number): StoreState {
-  if (row < 0 || row >= state.doc.setup.rows || col < 0 || col >= state.doc.setup.cols - 1) {
+  if (row < 0 || row >= state.doc.setup.rows - 1 || col < 0 || col >= state.doc.setup.cols) {
     return state;
   }
   const key = cellKey(row, col);
@@ -510,7 +510,7 @@ export function toggleVBarrier(state: StoreState, row: number, col: number): Sto
 }
 
 export function toggleHBarrier(state: StoreState, row: number, col: number): StoreState {
-  if (row < 0 || row >= state.doc.setup.rows - 1 || col < 0 || col >= state.doc.setup.cols) {
+  if (row < 0 || row >= state.doc.setup.rows || col < 0 || col >= state.doc.setup.cols - 1) {
     return state;
   }
   const key = cellKey(row, col);
@@ -1467,9 +1467,21 @@ export function migrateDocument(raw: PuzzleDocument): PuzzleDocument {
     });
   }
 
+  const prevVersion = typeof raw.schemaVersion === 'number' ? raw.schemaVersion : 1;
+  // v1/v2 -> v3: Grenzen nach Wortfluss-Richtung tauschen (hBarriers begrenzen H, vBarriers begrenzen V)
+  const migratedSetup: PuzzleSetup =
+    prevVersion < 3
+      ? {
+          ...raw.setup,
+          vBarriers: [...raw.setup.hBarriers],
+          hBarriers: [...raw.setup.vBarriers],
+        }
+      : raw.setup;
+
   return {
     ...raw,
-    schemaVersion: 2,
+    schemaVersion: 3,
+    setup: migratedSetup,
     bubbles: sortedBubbles,
     lineBubbles: { H: nextLineBubblesH, V: nextLineBubblesV },
     lineBubbleOrders: { H: finalOrdersH, V: finalOrdersV },
@@ -1525,10 +1537,10 @@ export function loadAndMigratePersistedDocument(): {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
     const parsedRaw: unknown = JSON.parse(raw);
-    const wasV2 = isObject(parsedRaw) && parsedRaw['schemaVersion'] === 2;
+    const wasLatest = isObject(parsedRaw) && parsedRaw['schemaVersion'] === 3;
     const doc = deserializeDocument(raw);
     if (!doc) return null;
-    return { doc, migrated: !wasV2 };
+    return { doc, migrated: !wasLatest };
   } catch {
     return null;
   }

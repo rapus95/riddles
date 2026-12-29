@@ -71,7 +71,33 @@ import { esc } from './esc.ts';
 import { renderPlacementView } from './placementView.ts';
 import { renderSetupView } from './setupView.ts';
 
+const THEME_STORAGE_KEY = 'schweizer-raetsel:theme';
+type AppTheme = 'oled' | 'slate';
+
+function loadTheme(): AppTheme {
+  try {
+    const raw = localStorage.getItem(THEME_STORAGE_KEY);
+    return raw === 'slate' ? 'slate' : 'oled';
+  } catch {
+    return 'oled';
+  }
+}
+
+function applyTheme(theme: AppTheme): void {
+  document.documentElement.dataset['theme'] = theme;
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  if (meta) meta.content = theme === 'oled' ? '#000000' : '#080d1a';
+  try {
+    localStorage.setItem(THEME_STORAGE_KEY, theme);
+  } catch {
+    // privater Modus ignorieren
+  }
+}
+
 export function mountApp(root: HTMLElement): void {
+  let theme: AppTheme = loadTheme();
+  applyTheme(theme);
+
   const loaded = loadAndMigratePersistedDocument();
   let state: StoreState = createInitialStore();
   if (loaded) {
@@ -196,6 +222,7 @@ export function mountApp(root: HTMLElement): void {
             ${branchHtml}
             <button type="button" class="btn btn-secondary btn-sm" id="btn-undo" ${state.past.length === 0 ? 'disabled' : ''} title="Rückgängig (Strg+Z)">↶</button>
             <button type="button" class="btn btn-secondary btn-sm" id="btn-redo" ${state.future.length === 0 ? 'disabled' : ''} title="Wiederholen (Strg+Y)">↷</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-toggle-theme" title="Theme umschalten (OLED Schwarz / Slate)">${theme === 'oled' ? '☾ OLED' : '◐ Slate'}</button>
             <button type="button" class="btn btn-ghost btn-sm hide-xs" id="btn-export" title="Als JSON speichern">Export</button>
             <label class="btn btn-ghost btn-sm file-label hide-xs" title="JSON laden">
               Import
@@ -205,14 +232,18 @@ export function mountApp(root: HTMLElement): void {
         </div>
       </header>
 
-      <div class="global-orient-bar" role="group" aria-label="Ausrichtungs-Filter">
+      <div class="global-orient-bar ${state.activeOrientation === 'V' ? 'is-filtered-v' : state.activeOrientation === 'H' ? 'is-filtered-h' : 'is-unfiltered'}" role="group" aria-label="Ausrichtungs-Filter">
         <button type="button" aria-pressed="${state.activeOrientation === 'V'}" class="global-orient-btn is-v ${state.activeOrientation === 'V' ? 'is-active' : ''}" data-toggle-orient="V">
-          <span>Vertikal (${state.doc.setup.rows})</span>
-          <span class="orient-tab-meta">${countV} W</span>
+          <span class="global-orient-inner">
+            <span class="global-orient-title">Vertikal (${state.doc.setup.rows})</span>
+            <span class="orient-tab-meta">${countV} W</span>
+          </span>
         </button>
         <button type="button" aria-pressed="${state.activeOrientation === 'H'}" class="global-orient-btn is-h ${state.activeOrientation === 'H' ? 'is-active' : ''}" data-toggle-orient="H">
-          <span>Horizontal (${state.doc.setup.cols})</span>
-          <span class="orient-tab-meta">${countH} W</span>
+          <span class="global-orient-inner">
+            <span class="global-orient-title">Horizontal (${state.doc.setup.cols})</span>
+            <span class="orient-tab-meta">${countH} W</span>
+          </span>
         </button>
       </div>
 
@@ -259,6 +290,11 @@ export function mountApp(root: HTMLElement): void {
       showNotice('Branch übernommen');
     });
 
+    root.querySelector('#btn-toggle-theme')?.addEventListener('click', () => {
+      theme = theme === 'oled' ? 'slate' : 'oled';
+      applyTheme(theme);
+      render();
+    });
     root.querySelector('#btn-undo')?.addEventListener('click', () => update(undo(state)));
     root.querySelector('#btn-redo')?.addEventListener('click', () => update(redo(state)));
 

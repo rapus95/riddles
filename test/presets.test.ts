@@ -19,8 +19,9 @@ describe('Zeitungs-Rätsel #168 preset', () => {
       '9,3': 'R',
       '10,10': 'E',
     });
-    expect(setup.vBarriers).toEqual(['0,3', '4,4']);
-    expect(setup.hBarriers).toEqual(['3,1']);
+    expect(setup.vBarriers).toEqual(['3,1']);
+    expect(setup.hBarriers).toEqual(['0,3', '4,4']);
+    expect(createDocumentFromSetup(setup).schemaVersion).toBe(3);
 
     const cs = computeSetupChecksums(setup);
     expect(cs.gridCells).toBe(168);

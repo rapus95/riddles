@@ -162,10 +162,10 @@ export function evaluateBubbleOnLine(
     });
   }
 
-  // Prüfe Setup-Grenzen: eine Grenze MUSS exakt auf einer Slot-Grenze liegen
+  // Prüfe Setup-Grenzen (im Wortfluss): hBarriers begrenzen H-Wörter, vBarriers begrenzen V-Wörter
   const slotEnds = new Set(slots.map((s) => s.end));
   if (orientation === 'H') {
-    for (const bKey of doc.setup.vBarriers) {
+    for (const bKey of doc.setup.hBarriers) {
       const [br, bc] = bKey.split(',').map(Number);
       if (br === lineIndex && bc !== undefined && !slotEnds.has(bc) && bc < totalLen - 1) {
         conflicts.push({
@@ -179,7 +179,7 @@ export function evaluateBubbleOnLine(
       }
     }
   } else {
-    for (const bKey of doc.setup.hBarriers) {
+    for (const bKey of doc.setup.vBarriers) {
       const [br, bc] = bKey.split(',').map(Number);
       if (bc === lineIndex && br !== undefined && !slotEnds.has(br) && br < totalLen - 1) {
         conflicts.push({
@@ -348,7 +348,7 @@ function checkSinglePlacementAgainstContext(
       continue;
     }
 
-    if (word.orientation === 'H' && vBarrierSet.has(cur.key)) {
+    if (word.orientation === 'H' && hBarrierSet.has(cur.key)) {
       conflicts.push({
         kind: 'barrier_crossed',
         severity: 'hard',
@@ -357,7 +357,7 @@ function checkSinglePlacementAgainstContext(
         wordId: word.id,
         ...extraCross,
       });
-    } else if (word.orientation === 'V' && hBarrierSet.has(cur.key)) {
+    } else if (word.orientation === 'V' && vBarrierSet.has(cur.key)) {
       conflicts.push({
         kind: 'barrier_crossed',
         severity: 'hard',
@@ -658,14 +658,14 @@ export function evaluateGridState(doc: PuzzleDocument): GridEvaluation {
       ) {
         continue;
       }
-      if (w.orientation === 'H' && vBarrierSet.has(cur.key)) {
+      if (w.orientation === 'H' && hBarrierSet.has(cur.key)) {
         recordConflict({
           kind: 'barrier_crossed',
           message: `${w.text} kreuzt Grenze nach Z${cur.r + 1}·S${cur.c + 1}`,
           cells: [cur.key, next.key],
           wordId: w.id,
         });
-      } else if (w.orientation === 'V' && hBarrierSet.has(cur.key)) {
+      } else if (w.orientation === 'V' && vBarrierSet.has(cur.key)) {
         recordConflict({
           kind: 'barrier_crossed',
           message: `${w.text} kreuzt Grenze nach Z${cur.r + 1}·S${cur.c + 1}`,
