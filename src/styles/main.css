@@ -1106,6 +1106,39 @@ textarea:focus {
   color: var(--v-fg);
 }
 
+/* Placement Drag-to-Delete Bin */
+.placement-bin-drop {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px dashed var(--border-strong);
+  background: var(--surface-3);
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 700;
+  white-space: nowrap;
+  user-select: none;
+  transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease, transform 0.12s ease;
+}
+
+.placement-layout.is-word-dragging .placement-bin-drop {
+  border-style: solid;
+  border-color: var(--conflict-border);
+  background: var(--conflict-bg);
+  color: var(--conflict-fg);
+}
+
+.placement-bin-drop.is-drop-invalid {
+  border-style: solid !important;
+  border-color: var(--conflict-color) !important;
+  background: var(--conflict-bg-strong) !important;
+  color: var(--conflict-fg) !important;
+  box-shadow: 0 0 0 2px var(--conflict-ring) !important;
+  transform: scale(1.04);
+}
+
 .cell-conflict-dot {
   position: absolute;
   top: 1px;

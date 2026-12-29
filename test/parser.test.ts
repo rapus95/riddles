@@ -150,4 +150,21 @@ describe('filterWords', () => {
       ).map((w) => w.id),
     ).toEqual(['V:EILE']);
   });
+
+  it('sorts filtered words deterministically by length ascending then lexicographically', () => {
+    const words = [
+      ...parseWordList('DARRE - TEST - REUS - DEMUT - ARNO', 'H'),
+    ];
+    const meta = {
+      linkedWordIds: new Set<string>(),
+      placedWordIds: new Set<string>(),
+    };
+    expect(
+      filterWords(
+        words,
+        { orientation: 'H', lengths: [], status: 'all', pattern: '' },
+        meta,
+      ).map((w) => w.text),
+    ).toEqual(['ARNO', 'REUS', 'TEST', 'DARRE', 'DEMUT']);
+  });
 });

@@ -29,6 +29,8 @@ export type PlacementViewCallbacks = {
   readonly onSelectCell: (row: number, col: number) => void;
   readonly onSetPlacementTab: (tab: PlacementDrawerTab) => void;
   readonly onSetCharPos: (orientation: Orientation, charPos: number | null) => void;
+  readonly onToggleCellLength: (orientation: Orientation, length: number) => void;
+  readonly onClearCellLengths: (orientation: Orientation) => void;
   readonly onAssignLineBubble: (
     orientation: Orientation,
     lineIndex: number,
@@ -290,6 +292,26 @@ function renderCharPosButtons(
   }
   return `<div class="char-pos-row">
     <span class="muted small">Stelle:</span>
+    <div class="char-pos-btns">${buttons.join('')}</div>
+  </div>`;
+}
+
+function renderLengthFilterButtons(
+  orientation: Orientation,
+  availableLengths: readonly number[],
+  activeLengths: readonly number[],
+): string {
+  if (availableLengths.length === 0) return '';
+  const buttons = [
+    `<button type="button" class="pos-btn ${activeLengths.length === 0 ? 'is-active' : ''}" data-cell-len-clear="${orientation}">Alle</button>`,
+  ];
+  for (const len of availableLengths) {
+    buttons.push(
+      `<button type="button" class="pos-btn ${activeLengths.includes(len) ? 'is-active' : ''}" data-cell-len="${orientation}:${len}">${len}</button>`,
+    );
+  }
+  return `<div class="char-pos-row">
+    <span class="muted small">Länge:</span>
     <div class="char-pos-btns">${buttons.join('')}</div>
   </div>`;
 }
@@ -601,6 +623,8 @@ export function renderPlacementView(
     filter,
     cellCharPosH,
     cellCharPosV,
+    cellLengthsH,
+    cellLengthsV,
     activeOrientation,
   } = state;
   const evalState = evaluateGridState(doc);
@@ -621,6 +645,7 @@ export function renderPlacementView(
     ? visibleOrientations
         .map((orient) => {
           const charPos = orient === 'H' ? cellCharPosH : cellCharPosV;
+          const activeLengths = orient === 'H' ? cellLengthsH : cellLengthsV;
           const opts = getCellSlotOptions(
             doc,
             selectedCell[0],
@@ -628,16 +653,16 @@ export function renderPlacementView(
             orient,
             filter.pattern,
             charPos,
+            activeLengths,
           );
           for (const c of opts.candidates) {
             candidateLookup.set(`${c.word.id}@${c.startRow},${c.startCol}`, c);
           }
-          const maxLen = Math.max(
-            1,
-            ...doc.setup.words
-              .filter((w) => w.orientation === orient)
-              .map((w) => w.length),
+          const orientWords = doc.setup.words.filter((w) => w.orientation === orient);
+          const availableLengths = Array.from(new Set(orientWords.map((w) => w.length))).sort(
+            (a, b) => a - b,
           );
+          const maxLen = Math.max(1, ...orientWords.map((w) => w.length));
           const lineIdx = orient === 'H' ? selectedCell[0] : selectedCell[1];
           const cellPos = orient === 'H' ? selectedCell[1] : selectedCell[0];
           const bPicker = renderBubblePickerForLine(orient, lineIdx, state);
@@ -705,6 +730,7 @@ export function renderPlacementView(
               </div>
             </div>
             ${renderCharPosButtons(orient, maxLen, charPos)}
+            ${renderLengthFilterButtons(orient, availableLengths, activeLengths)}
             ${bPicker.html}
             ${pinRowHtml}
             ${cList.html}
@@ -846,6 +872,7 @@ export function renderPlacementView(
           <span class="badge ${victory.placedV === victory.totalV ? 'badge-ok' : ''}">V ${victory.placedV}/${victory.totalV}</span>
           <span class="badge ${victory.placedH === victory.totalH ? 'badge-ok' : ''}">H ${victory.placedH}/${victory.totalH}</span>
           <span class="badge ${victory.conflictCount === 0 ? 'badge-ok' : 'badge-err'}">${victory.conflictCount === 0 ? '0 Konflikte' : `${victory.conflictCount} ${victory.conflictCount === 1 ? 'Konflikt' : 'Konflikte'}`}</span>
+          <div class="placement-bin-drop" id="placement-trash-bin" data-trash-drop="1" title="Platziertes Wort oder Kreuz hierher ziehen zum Entfernen" aria-label="Papierkorb zum Entfernen">🗑 Papierkorb</div>
           <button type="button" class="btn btn-ghost btn-xs" id="placement-clear-btn" ${doc.placements.length === 0 ? 'disabled' : ''}>Gitter leeren</button>
         </div>
       </div>
@@ -876,6 +903,10 @@ export function renderPlacementView(
     readonly conflict: boolean;
   } | null = null;
 
+  const setWordDragging = (dragging: boolean): void => {
+    container.querySelector('.placement-layout')?.classList.toggle('is-word-dragging', dragging);
+  };
+
   const paintGrid = (): void => {
     if (!gridHost) return;
     const prevScroller = gridHost.querySelector<HTMLElement>('.puzzle-grid-scroll');
@@ -895,13 +926,20 @@ export function renderPlacementView(
         bindPointerDrag(
           cellEl,
           { kind: 'word', wordId, orientation, text, label: `${text} (${orientation})` },
-          '[data-cell-drop]',
+          '[data-cell-drop], [data-trash-drop]',
           {
+            onStart: () => {
+              setWordDragging(true);
+            },
+            classifyTarget: (_payload, target) =>
+              target.matches('[data-trash-drop]') ? 'invalid' : 'neutral',
             onHover: (payload, target) => {
               if (payload.kind !== 'word') return;
-              if (!target) {
-                activeGhost = null;
-                paintGrid();
+              if (!target || target.matches('[data-trash-drop]')) {
+                if (activeGhost !== null) {
+                  activeGhost = null;
+                  paintGrid();
+                }
                 return;
               }
               const [r, c] = (target.dataset['cellDrop'] ?? '0,0').split(',').map(Number);
@@ -913,9 +951,14 @@ export function renderPlacementView(
               }
             },
             onDrop: (payload, target) => {
+              setWordDragging(false);
               activeGhost = null;
               if (!target || payload.kind !== 'word') {
                 paintGrid();
+                return;
+              }
+              if (target.matches('[data-trash-drop]')) {
+                cb.onRemovePlacement(payload.wordId, true);
                 return;
               }
               const [r, c] = (target.dataset['cellDrop'] ?? '0,0').split(',').map(Number);
@@ -926,6 +969,7 @@ export function renderPlacementView(
               }
             },
             onCancel: () => {
+              setWordDragging(false);
               activeGhost = null;
               paintGrid();
             },
@@ -966,6 +1010,20 @@ export function renderPlacementView(
     btn.addEventListener('click', () => {
       const [orient, raw] = (btn.dataset['charPos'] ?? '').split(':');
       if (orient) cb.onSetCharPos(orient as Orientation, raw === 'auto' ? null : Number(raw));
+    });
+  });
+
+  container.querySelectorAll<HTMLButtonElement>('[data-cell-len]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const [orient, raw] = (btn.dataset['cellLen'] ?? '').split(':');
+      if (orient && raw) cb.onToggleCellLength(orient as Orientation, Number(raw));
+    });
+  });
+
+  container.querySelectorAll<HTMLButtonElement>('[data-cell-len-clear]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const orient = btn.dataset['cellLenClear'] as Orientation | undefined;
+      if (orient) cb.onClearCellLengths(orient);
     });
   });
 
@@ -1270,13 +1328,20 @@ export function renderPlacementView(
     bindPointerDrag(
       el,
       { kind: 'word', wordId, orientation, text, label: `${text} (${orientation})` },
-      '[data-cell-drop]',
+      '[data-cell-drop], [data-trash-drop]',
       {
+        onStart: () => {
+          setWordDragging(true);
+        },
+        classifyTarget: (_payload, target) =>
+          target.matches('[data-trash-drop]') ? 'invalid' : 'neutral',
         onHover: (payload, target) => {
           if (payload.kind !== 'word') return;
-          if (!target) {
-            activeGhost = null;
-            paintGrid();
+          if (!target || target.matches('[data-trash-drop]')) {
+            if (activeGhost !== null) {
+              activeGhost = null;
+              paintGrid();
+            }
             return;
           }
           const [r, c] = (target.dataset['cellDrop'] ?? '0,0').split(',').map(Number);
@@ -1288,9 +1353,14 @@ export function renderPlacementView(
           }
         },
         onDrop: (payload, target) => {
+          setWordDragging(false);
           activeGhost = null;
           if (!target || payload.kind !== 'word') {
             paintGrid();
+            return;
+          }
+          if (target.matches('[data-trash-drop]')) {
+            cb.onRemovePlacement(payload.wordId, true);
             return;
           }
           const [r, c] = (target.dataset['cellDrop'] ?? '0,0').split(',').map(Number);
@@ -1301,6 +1371,7 @@ export function renderPlacementView(
           }
         },
         onCancel: () => {
+          setWordDragging(false);
           activeGhost = null;
           paintGrid();
         },

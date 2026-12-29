@@ -154,22 +154,27 @@ export function filterWords(
 ): readonly WordEntry[] {
   const lengthSet = filter.lengths.length > 0 ? new Set(filter.lengths) : null;
 
-  return words.filter((w) => {
-    if (filter.orientation !== 'all' && w.orientation !== filter.orientation) {
-      return false;
-    }
-    if (lengthSet && !lengthSet.has(w.length)) {
-      return false;
-    }
-    const isLinked = meta.linkedWordIds.has(w.id);
-    const isPlaced = meta.placedWordIds.has(w.id);
-    if (filter.status === 'placed' && !isPlaced) return false;
-    if (filter.status === 'linked' && !isLinked) return false;
-    if (filter.status === 'free' && (isPlaced || isLinked)) return false;
+  return words
+    .filter((w) => {
+      if (filter.orientation !== 'all' && w.orientation !== filter.orientation) {
+        return false;
+      }
+      if (lengthSet && !lengthSet.has(w.length)) {
+        return false;
+      }
+      const isLinked = meta.linkedWordIds.has(w.id);
+      const isPlaced = meta.placedWordIds.has(w.id);
+      if (filter.status === 'placed' && !isPlaced) return false;
+      if (filter.status === 'linked' && !isLinked) return false;
+      if (filter.status === 'free' && (isPlaced || isLinked)) return false;
 
-    if (filter.pattern.trim() && !matchesWordPattern(w.text, filter.pattern)) {
-      return false;
-    }
-    return true;
-  });
+      if (filter.pattern.trim() && !matchesWordPattern(w.text, filter.pattern)) {
+        return false;
+      }
+      return true;
+    })
+    .sort((a, b) => {
+      if (a.length !== b.length) return a.length - b.length;
+      return a.text.localeCompare(b.text);
+    });
 }

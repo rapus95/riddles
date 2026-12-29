@@ -519,6 +519,31 @@ describe('multiset evaluation, per-line orders, and worldline exclusions', () =>
     expect(computeGridPencilMarks(docPlaced, 'H').get('2,0')).toBeUndefined();
   });
 
+  it('sorts getCellSlotOptions deterministically by (length asc, lex) and jointly filters lengths with charPos', () => {
+    const base = createDocumentFromSetup(createPreset168());
+    const doc: PuzzleDocument = { ...base, links: [{ id: 'l1', hWordId: 'H:DEMUT', vWordId: 'V:DAHEIM', hIndex: 0, vIndex: 0 }] };
+    // Row 5 (no barriers, no bubbles), col 0: open candidates must be sorted 4er lex before 5er lex before 6er before 7er
+    const allOpts = getCellSlotOptions(doc, 5, 0, 'H');
+    const openWords = allOpts.candidates
+      .filter((c) => c.severity === 'none')
+      .map((c) => c.word);
+    for (let i = 1; i < openWords.length; i += 1) {
+      const prev = openWords[i - 1]!;
+      const cur = openWords[i]!;
+      expect(
+        prev.length < cur.length ||
+          (prev.length === cur.length && prev.text.localeCompare(cur.text) <= 0),
+        `expected ${prev.text}(${prev.length}) <= ${cur.text}(${cur.length})`,
+      ).toBe(true);
+    }
+
+    // Joint filter: charPos=2 AND lengths=[4, 5]
+    const filtered = getCellSlotOptions(doc, 5, 2, 'H', '', 2, [4, 5]);
+    expect(filtered.candidates.length).toBeGreaterThan(0);
+    expect(filtered.candidates.every((c) => c.word.length === 4 || c.word.length === 5)).toBe(true);
+    expect(filtered.candidates.every((c) => c.startCol === 1)).toBe(true);
+  });
+
   it('couples getActiveSlotCells strictly to the active OrientationFacet', () => {
     const base = createDocumentFromSetup(createPreset168());
     const bH: CombinatoricsBubble = { id: 'bh', orientation: 'H', slots: [5, 5, 4] };

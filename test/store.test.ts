@@ -4,6 +4,7 @@ import {
   addWordLink,
   appendBubbleSlot,
   assignLineBubble,
+  clearCellLengths,
   clearCrossToggles,
   clearLineBubble,
   closeAlignDialog,
@@ -18,6 +19,7 @@ import {
   deserializeDocument,
   discardBranch,
   duplicateBubbleScenario,
+  flipOrientationFacet,
   mergeBubbles,
   migrateDocument,
   movePlacedWord,
@@ -41,6 +43,7 @@ import {
   setSelectedCell,
   setStep,
   setVerticalWordLayout,
+  toggleCellLength,
   toggleCrossLength,
   toggleCrossLetter,
   toggleExpandedPermBubble,
@@ -317,6 +320,32 @@ describe('puzzleStore lifecycle', () => {
     expect(s.activeOrientation).toBe('V');
     s = toggleOrientationFacet(s, 'V');
     expect(s.activeOrientation).toBe('both');
+  });
+
+  it('flips activeOrientation between V and H, manages cellLengths, and removes coupled clusters', () => {
+    let s = createInitialStore(createPreset168());
+    expect(s.activeOrientation).toBe('both');
+    s = flipOrientationFacet(s);
+    expect(s.activeOrientation).toBe('V');
+    s = flipOrientationFacet(s);
+    expect(s.activeOrientation).toBe('H');
+    s = flipOrientationFacet(s);
+    expect(s.activeOrientation).toBe('V');
+
+    s = toggleCellLength(s, 'H', 5);
+    s = toggleCellLength(s, 'H', 4);
+    expect(s.cellLengthsH).toEqual([4, 5]);
+    s = toggleCellLength(s, 'H', 5);
+    expect(s.cellLengthsH).toEqual([4]);
+    s = clearCellLengths(s, 'H');
+    expect(s.cellLengthsH).toEqual([]);
+
+    // Coupled cluster removal (BAHR x EBEN)
+    s = addWordLink(s, 'H:BAHR', 'V:EBEN', 1, 1);
+    s = placeWordWithCluster(s, 'H:BAHR', 9, 0);
+    expect(s.doc.placements.map((p) => p.wordId).sort()).toEqual(['H:BAHR', 'V:EBEN']);
+    s = removePlacement(s, 'H:BAHR', true);
+    expect(s.doc.placements).toHaveLength(0);
   });
 
   it('toggles, replaces overlapping, unpins, and persists pinnedSlots', () => {

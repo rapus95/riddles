@@ -829,6 +829,7 @@ export function getCellSlotOptions(
   orientation: Orientation,
   pattern = '',
   charPos1Based: number | null = null,
+  lengths: readonly number[] = [],
 ): CellSlotOptionResult {
   const lineIndex = orientation === 'H' ? row : col;
   const pos = orientation === 'H' ? col : row;
@@ -866,6 +867,7 @@ export function getCellSlotOptions(
   const placedIds = new Set(doc.placements.map((p) => p.wordId));
   const pool = doc.setup.words.filter((w) => {
     if (w.orientation !== orientation) return false;
+    if (lengths.length > 0 && !lengths.includes(w.length)) return false;
     if (charPos1Based !== null) {
       if (w.length < charPos1Based) return false;
     } else if (slotLength !== null && w.length !== slotLength) {
@@ -902,7 +904,7 @@ export function getCellSlotOptions(
     return c.severity === 'soft' ? 1 : 0;
   };
 
-  // Sortierung: platziert -> offen (none -> soft) -> ausgeschlossen (assumption/backtrack -> fact) -> hard
+  // Sortierung: Status -> Wortlänge aufsteigend -> lexikografisch
   candidates.sort((a, b) => {
     const sr = candidateRank(a) - candidateRank(b);
     if (sr !== 0) return sr;
@@ -910,7 +912,7 @@ export function getCellSlotOptions(
     const bPlacedElsewhere = placedIds.has(b.word.id) && !b.isAlreadyPlacedHere;
     if (aPlacedElsewhere !== bPlacedElsewhere) return aPlacedElsewhere ? 1 : -1;
     if (a.isAlreadyPlacedHere !== b.isAlreadyPlacedHere) return a.isAlreadyPlacedHere ? -1 : 1;
-    if (a.crossCount !== b.crossCount) return b.crossCount - a.crossCount;
+    if (a.word.length !== b.word.length) return a.word.length - b.word.length;
     return a.word.text.localeCompare(b.word.text);
   });
 

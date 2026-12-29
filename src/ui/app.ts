@@ -6,6 +6,7 @@ import {
   appendBubbleSlot,
   assignLineBubble,
   clearAllPlacements,
+  clearCellLengths,
   clearCrossToggles,
   clearLineBubble,
   closeAlignDialog,
@@ -20,6 +21,7 @@ import {
   deserializeDocument,
   discardBranch,
   duplicateBubbleScenario,
+  flipOrientationFacet,
   loadAndMigratePersistedDocument,
   loadPresetSetup,
   mergeBubbles,
@@ -52,6 +54,7 @@ import {
   setStep,
   setVerticalWordLayout,
   setWordList,
+  toggleCellLength,
   toggleCrossLength,
   toggleCrossLetter,
   toggleExpandedPermBubble,
@@ -234,13 +237,13 @@ export function mountApp(root: HTMLElement): void {
       </header>
 
       <div class="global-orient-bar ${state.activeOrientation === 'V' ? 'is-filtered-v' : state.activeOrientation === 'H' ? 'is-filtered-h' : 'is-unfiltered'}" role="group" aria-label="Ausrichtungs-Filter">
-        <button type="button" aria-pressed="${state.activeOrientation === 'V'}" class="global-orient-btn is-v ${state.activeOrientation === 'V' ? 'is-active' : ''}" data-toggle-orient="V">
+        <button type="button" aria-pressed="${state.activeOrientation === 'V'}" class="global-orient-btn is-v ${state.activeOrientation === 'V' ? 'is-active' : ''}" data-toggle-orient="V" title="Nach Vertikal filtern · erneutes Antippen hebt Filter auf (Shortcut: T)">
           <span class="global-orient-inner">
             <span class="global-orient-title">Vertikal (${state.doc.setup.rows})</span>
             <span class="orient-tab-meta">${countV} W</span>
           </span>
         </button>
-        <button type="button" aria-pressed="${state.activeOrientation === 'H'}" class="global-orient-btn is-h ${state.activeOrientation === 'H' ? 'is-active' : ''}" data-toggle-orient="H">
+        <button type="button" aria-pressed="${state.activeOrientation === 'H'}" class="global-orient-btn is-h ${state.activeOrientation === 'H' ? 'is-active' : ''}" data-toggle-orient="H" title="Nach Horizontal filtern · erneutes Antippen hebt Filter auf (Shortcut: T)">
           <span class="global-orient-inner">
             <span class="global-orient-title">Horizontal (${state.doc.setup.cols})</span>
             <span class="orient-tab-meta">${countH} W</span>
@@ -386,6 +389,8 @@ export function mountApp(root: HTMLElement): void {
           onSelectCell: (r, c) => update(setSelectedCell(state, [r, c], true), false),
           onSetPlacementTab: (tab) => update(setPlacementTab(state, tab), false),
           onSetCharPos: (orient, pos) => update(setCellCharPos(state, orient, pos), false),
+          onToggleCellLength: (orient, length) => update(toggleCellLength(state, orient, length), false),
+          onClearCellLengths: (orient) => update(clearCellLengths(state, orient), false),
           onAssignLineBubble: (orient, idx, bId, explicitOrder) => {
             update(assignLineBubble(state, orient, idx, bId, explicitOrder));
             showNotice(`Bubble auf ${orient === 'H' ? 'Z' : 'S'}${idx + 1} gesetzt`);
@@ -497,6 +502,19 @@ export function mountApp(root: HTMLElement): void {
       if (state.pendingAlignDialog || state.linkSourceWordId) {
         update(closeAlignDialog(setLinkSourceWordId(state, null)), false);
       }
+      return;
+    }
+
+    if (
+      !isInput &&
+      !ev.ctrlKey &&
+      !ev.metaKey &&
+      !ev.altKey &&
+      ev.key.toLowerCase() === 't' &&
+      !(state.step === 'setup' && state.selectedCell !== null)
+    ) {
+      ev.preventDefault();
+      update(flipOrientationFacet(state), false);
       return;
     }
 
