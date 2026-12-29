@@ -59,4 +59,19 @@ describe('architecture invariants', () => {
       ).not.toMatch(/waagerecht|waagrecht|senkrecht/i);
     }
   });
+
+  it('defines no explicit color literals outside :root blocks in src/styles/main.css', () => {
+    const cssPath = path.join(projectRoot, 'src', 'styles', 'main.css');
+    const content = fs.readFileSync(cssPath, 'utf8');
+    expect(content, 'CRLF detected in src/styles/main.css').not.toContain('\r\n');
+
+    const stripped = content
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/:root(?:\[[^\]]+\])?\s*\{[^}]*\}/g, '');
+
+    const matches = stripped.match(
+      /#[0-9a-fA-F]{3,8}\b|\brgba?\s*\((?!\s*var\()|\bhsla?\s*\(|:\s*(?:white|black|red|green|blue|orange|yellow|purple|gray|grey)\b/gi,
+    );
+    expect(matches ?? [], 'explicit color literals found outside :root in main.css').toEqual([]);
+  });
 });
