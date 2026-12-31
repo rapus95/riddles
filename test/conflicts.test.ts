@@ -431,6 +431,77 @@ describe('multiset evaluation, per-line orders, and worldline exclusions', () =>
     expect(sOne.openPermutationCount).toBe(1);
     expect(sOne.nakedSingleBubbleId).toBe('b554');
     expect(sOne.nakedSingleOrder).toEqual([5, 5, 4]);
+    expect(sOne.hasDerivableHint).toBe(true);
+  });
+
+  it('tracks totalPermutationCount and set-spanning commonUnpinnedSlots for derivable yellow hints', () => {
+    const base = createDocumentFromSetup(createPreset168());
+    const bubbles: readonly CombinatoricsBubble[] = [
+      { id: 'b77', orientation: 'H', slots: [7, 7] },
+      { id: 'b644', orientation: 'H', slots: [6, 4, 4] },
+      { id: 'b554', orientation: 'H', slots: [5, 5, 4] },
+    ];
+    // Z10 (row 9): exclude 7+7 + one permutation of 6+4+4 -> 2 sets, 5/7 perms open, no common slot yet
+    const docZ10: PuzzleDocument = {
+      ...base,
+      bubbles,
+      exclusions: {
+        lineBubbles: [
+          { orientation: 'H', lineIndex: 9, bubbleId: 'b77', certainty: 'fact' },
+          { orientation: 'H', lineIndex: 9, bubbleId: 'b644', order: [6, 4, 4], certainty: 'assumption' },
+        ],
+        wordPlacements: [],
+      },
+    };
+    const sZ10 = summarizeLineWorldlines(docZ10, 'H', 9);
+    expect(sZ10.openCount).toBe(2);
+    expect(sZ10.openPermutationCount).toBe(5);
+    expect(sZ10.totalPermutationCount).toBe(7);
+    expect(sZ10.commonUnpinnedSlots).toEqual([]);
+    expect(sZ10.hasDerivableHint).toBe(false);
+
+    // Narrow to [4,6,4] (from b644) and [4,5,5] (from b554) -> BOTH share 4er at S1-S4 across different sets!
+    const docShared: PuzzleDocument = {
+      ...base,
+      bubbles,
+      exclusions: {
+        lineBubbles: [
+          { orientation: 'H', lineIndex: 9, bubbleId: 'b77', certainty: 'fact' },
+          { orientation: 'H', lineIndex: 9, bubbleId: 'b644', order: [6, 4, 4], certainty: 'fact' },
+          { orientation: 'H', lineIndex: 9, bubbleId: 'b644', order: [4, 4, 6], certainty: 'fact' },
+          { orientation: 'H', lineIndex: 9, bubbleId: 'b554', order: [5, 5, 4], certainty: 'fact' },
+          { orientation: 'H', lineIndex: 9, bubbleId: 'b554', order: [5, 4, 5], certainty: 'fact' },
+        ],
+        wordPlacements: [],
+      },
+    };
+    const sShared = summarizeLineWorldlines(docShared, 'H', 9);
+    expect(sShared.openCount).toBe(2);
+    expect(sShared.openPermutationCount).toBe(2);
+    expect(sShared.commonUnpinnedSlots).toEqual([{ start: 0, length: 4, end: 3 }]);
+    expect(sShared.hasDerivableHint).toBe(true);
+
+    // Once pinned, no unpinned derivable hint remains
+    const docPinned: PuzzleDocument = {
+      ...docShared,
+      pinnedSlots: [{ orientation: 'H', lineIndex: 9, start: 0, length: 4, certainty: 'fact' }],
+    };
+    const sPinned = summarizeLineWorldlines(docPinned, 'H', 9);
+    expect(sPinned.commonUnpinnedSlots).toEqual([]);
+    expect(sPinned.hasDerivableHint).toBe(false);
+
+    // Z5 unpinned has common 5er at S1-S5 -> derivable; after pinning -> not derivable
+    const docZ5: PuzzleDocument = { ...base, bubbles };
+    const sZ5 = summarizeLineWorldlines(docZ5, 'H', 4);
+    expect(sZ5.commonUnpinnedSlots).toEqual([{ start: 0, length: 5, end: 4 }]);
+    expect(sZ5.hasDerivableHint).toBe(true);
+    const sZ5Pinned = summarizeLineWorldlines(
+      { ...docZ5, pinnedSlots: [{ orientation: 'H', lineIndex: 4, start: 0, length: 5, certainty: 'fact' }] },
+      'H',
+      4,
+    );
+    expect(sZ5Pinned.commonUnpinnedSlots).toEqual([]);
+    expect(sZ5Pinned.hasDerivableHint).toBe(false);
   });
 
   it('filters slots, highlights cells, and checks conflicts for pinnedSlots', () => {

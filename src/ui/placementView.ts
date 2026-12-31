@@ -267,13 +267,13 @@ function renderBubblePickerForLine(
   const html = `<div class="inline-bubble-row">${mainRow}</div>${permStrips}`;
   let meta = '';
   if (summary.assignedBubbleId === null && summary.openPermutationCount === 1) {
-    meta = `<span class="worldline-meta is-naked">1!${excludedCount > 0 ? ` · ${excludedCount} ✕` : ''}</span>`;
+    meta = `<span class="worldline-meta is-derivable">1!${excludedCount > 0 ? ` · ${excludedCount} ✕` : ''}</span>`;
   } else if (summary.openPermutationCount === 0) {
-    meta = `<span class="worldline-meta is-dead">0 offen${excludedCount > 0 ? ` · ${excludedCount} ✕` : ''}</span>`;
-  } else if (summary.openCount === 1 && summary.openPermutationCount > 1) {
+    meta = `<span class="worldline-meta is-dead">0!${excludedCount > 0 ? ` · ${excludedCount} ✕` : ''}</span>`;
+  } else if (summary.assignedBubbleId === null && summary.commonUnpinnedSlots.length > 0) {
+    meta = `<span class="worldline-meta is-derivable">${summary.openPermutationCount} Perm. · 📌${excludedCount > 0 ? ` · ${excludedCount} ✕` : ''}</span>`;
+  } else if (summary.openPermutationCount < summary.totalPermutationCount || excludedCount > 0) {
     meta = `<span class="worldline-meta">${summary.openPermutationCount} Perm.${excludedCount > 0 ? ` · ${excludedCount} ✕` : ''}</span>`;
-  } else if (excludedCount > 0) {
-    meta = `<span class="worldline-meta">${summary.openCount} offen · ${excludedCount} ✕</span>`;
   }
   return { html, meta };
 }
@@ -477,8 +477,8 @@ function renderCandidateList(
   </div>`;
 
   const meta =
-    excludedCount > 0 || (!alreadyPlacedHere && openCandidates.length === 1)
-      ? `<span class="worldline-meta ${openCandidates.length === 1 ? 'is-naked' : openCandidates.length === 0 ? 'is-dead' : ''}">${openCandidates.length} offen${excludedCount > 0 ? ` · ${excludedCount} ✕` : ''}</span>`
+    excludedCount > 0 || (!alreadyPlacedHere && openCandidates.length <= 1)
+      ? `<span class="worldline-meta ${openCandidates.length === 1 ? 'is-derivable' : openCandidates.length === 0 ? 'is-dead' : ''}">${openCandidates.length} offen${excludedCount > 0 ? ` · ${excludedCount} ✕` : ''}</span>`
       : '';
   return { html, meta };
 }
@@ -599,13 +599,17 @@ function renderLogicMatrixTable(
       })
       .join('');
 
+    const axis = orient === 'H' ? 'S' : 'Z';
+    const commonTip = summary.commonUnpinnedSlots
+      .map((s) => `${s.length}er (${axis}${s.start + 1}–${axis}${s.end + 1})`)
+      .join(', ');
     const openCls =
       summary.assignedBubbleId !== null
         ? 'is-done'
         : summary.openPermutationCount === 0
           ? 'is-dead'
-          : summary.openPermutationCount === 1
-            ? 'is-naked'
+          : summary.openPermutationCount === 1 || summary.commonUnpinnedSlots.length > 0
+            ? 'is-derivable'
             : '';
     const openLabel =
       summary.assignedBubbleId !== null
@@ -614,9 +618,17 @@ function renderLogicMatrixTable(
           ? '0!'
           : summary.openPermutationCount === 1
             ? '1!'
-            : summary.openCount === 1 && summary.openPermutationCount > 1
-              ? `${summary.openPermutationCount}p`
-              : `${summary.openCount}`;
+            : `${summary.openPermutationCount}p`;
+    const openTitle =
+      summary.assignedBubbleId !== null
+        ? 'Zugewiesen'
+        : summary.openPermutationCount === 0
+          ? 'Widerspruch: 0 offene Permutationen'
+          : summary.openPermutationCount === 1
+            ? 'Ableitbar: genau 1 Permutation übrig'
+            : summary.commonUnpinnedSlots.length > 0
+              ? `${summary.openPermutationCount} Permutationen offen · ableitbar: ${commonTip}`
+              : `${summary.openPermutationCount} von ${summary.totalPermutationCount} Permutationen offen`;
 
     return `<tr>
       <th scope="row" class="lm-sticky-col">
@@ -625,7 +637,7 @@ function renderLogicMatrixTable(
         </button>
       </th>
       ${cellsHtml}
-      <td class="mono-num lm-open-col ${openCls}">${openLabel}</td>
+      <td class="mono-num lm-open-col ${openCls}" title="${esc(openTitle)}">${openLabel}</td>
     </tr>`;
   }).join('');
 

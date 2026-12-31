@@ -136,6 +136,13 @@ export type LineWorldlineSummary = {
   readonly candidates: readonly LineBubbleCandidateStatus[];
   readonly openCount: number;
   readonly openPermutationCount: number;
+  readonly totalPermutationCount: number;
+  readonly commonUnpinnedSlots: readonly {
+    readonly start: number;
+    readonly length: number;
+    readonly end: number;
+  }[];
+  readonly hasDerivableHint: boolean;
   readonly soleOpenBubbleId: string | null;
   readonly nakedSingleBubbleId: string | null;
   readonly nakedSingleOrder: readonly number[] | null;

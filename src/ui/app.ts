@@ -194,8 +194,13 @@ export function mountApp(root: HTMLElement): void {
     const stepBtn = (step: AppStep, label: string): string =>
       `<button type="button" class="phase-pill ${state.step === step ? 'is-active' : ''}" data-step="${step}">${label}</button>`;
 
-    const modeBtn = (mode: ClaimCertainty, icon: string, label: string): string =>
-      `<button type="button" class="mode-pill is-mode-${mode} ${state.claimMode === mode ? 'is-active' : ''}" data-claim-mode="${mode}" title="Claim-Modus: ${label}">
+    const modeBtn = (
+      mode: ClaimCertainty,
+      icon: string,
+      label: string,
+      shortcut: string,
+    ): string =>
+      `<button type="button" class="mode-pill is-mode-${mode} ${state.claimMode === mode ? 'is-active' : ''}" data-claim-mode="${mode}" title="Claim-Modus: ${label} (Shortcut: ${shortcut})">
         <span>${icon}</span><span class="mode-label"> ${label}</span>
       </button>`;
 
@@ -215,9 +220,9 @@ export function mountApp(root: HTMLElement): void {
         </div>
         <div class="topbar-controls">
           <div class="claim-mode-picker" role="group" aria-label="Claim-Modus">
-            ${modeBtn('fact', '✓', 'Fact')}
-            ${modeBtn('assumption', '?', 'Vermutung')}
-            ${modeBtn('backtracking', '⚑', 'Backtrack')}
+            ${modeBtn('fact', '✓', 'Fact', 'F')}
+            ${modeBtn('assumption', '?', 'Vermutung', 'G')}
+            ${modeBtn('backtracking', '⚑', 'Backtrack', 'B')}
           </div>
           <div class="topbar-actions">
             ${progressBadge}
@@ -506,12 +511,29 @@ export function mountApp(root: HTMLElement): void {
       !ev.ctrlKey &&
       !ev.metaKey &&
       !ev.altKey &&
-      ev.key.toLowerCase() === 't' &&
       !(state.step === 'setup' && state.selectedCell !== null)
     ) {
-      ev.preventDefault();
-      update(flipOrientationFacet(state), false);
-      return;
+      const k = ev.key.toLowerCase();
+      if (k === 't') {
+        ev.preventDefault();
+        update(flipOrientationFacet(state), false);
+        return;
+      }
+      if (k === 'f') {
+        ev.preventDefault();
+        update(setClaimMode(state, 'fact'), false);
+        return;
+      }
+      if (k === 'g') {
+        ev.preventDefault();
+        update(setClaimMode(state, 'assumption'), false);
+        return;
+      }
+      if (k === 'b') {
+        ev.preventDefault();
+        update(setClaimMode(state, 'backtracking'), false);
+        return;
+      }
     }
 
     if (state.step === 'setup' && state.selectedCell && !isInput && !ev.ctrlKey && !ev.metaKey) {

@@ -162,6 +162,7 @@ export function summarizeLineWorldlines(
   const openCandidates = candidates.filter((c) => c.isOpen);
   const openCount = openCandidates.length;
   const openPermutationCount = openCandidates.reduce((acc, c) => acc + c.openOrderCount, 0);
+  const totalPermutationCount = candidates.reduce((acc, c) => acc + c.permutations.length, 0);
   const soleOpenBubbleId =
     assignedBubbleId === null && openCount === 1
       ? (openCandidates[0]?.bubble.id ?? null)
@@ -175,6 +176,51 @@ export function summarizeLineWorldlines(
       ? (openCandidates[0]?.permutations.find((p) => p.isOpen)?.order ?? null)
       : null;
 
+  const commonUnpinnedSlots: {
+    readonly start: number;
+    readonly length: number;
+    readonly end: number;
+  }[] = [];
+  if (assignedBubbleId === null && openPermutationCount > 0) {
+    const slotCounts = new Map<
+      string,
+      { readonly start: number; readonly length: number; count: number }
+    >();
+    for (const cand of openCandidates) {
+      for (const perm of cand.permutations) {
+        if (!perm.isOpen) continue;
+        for (const range of getSlotsRanges(perm.order)) {
+          const key = `${range.start}:${range.length}`;
+          const prev = slotCounts.get(key);
+          if (prev) prev.count += 1;
+          else slotCounts.set(key, { start: range.start, length: range.length, count: 1 });
+        }
+      }
+    }
+    const pinnedKeys = new Set(
+      (doc.pinnedSlots ?? [])
+        .filter((p) => p.orientation === orientation && p.lineIndex === lineIndex)
+        .map((p) => `${p.start}:${p.length}`),
+    );
+    for (const [key, entry] of slotCounts.entries()) {
+      if (entry.count === openPermutationCount && !pinnedKeys.has(key)) {
+        commonUnpinnedSlots.push({
+          start: entry.start,
+          length: entry.length,
+          end: entry.start + entry.length - 1,
+        });
+      }
+    }
+    commonUnpinnedSlots.sort((a, b) => {
+      if (a.start !== b.start) return a.start - b.start;
+      return b.length - a.length;
+    });
+  }
+
+  const hasDerivableHint =
+    assignedBubbleId === null &&
+    (nakedSingleBubbleId !== null || commonUnpinnedSlots.length > 0);
+
   return {
     orientation,
     lineIndex,
@@ -183,6 +229,9 @@ export function summarizeLineWorldlines(
     candidates,
     openCount,
     openPermutationCount,
+    totalPermutationCount,
+    commonUnpinnedSlots,
+    hasDerivableHint,
     soleOpenBubbleId,
     nakedSingleBubbleId,
     nakedSingleOrder,

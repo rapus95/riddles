@@ -244,17 +244,21 @@ export function renderGridCanvas(
   const renderWorldlineBadge = (orient: Orientation, idx: number, totalCount: number): string => {
     if (options.mode !== 'placement' || totalCount === 0) return '';
     const summary = summarizeLineWorldlines(doc, orient, idx);
+    const axis = orient === 'H' ? 'S' : 'Z';
+    const commonTip = summary.commonUnpinnedSlots
+      .map((s) => `${s.length}er (${axis}${s.start + 1}–${axis}${s.end + 1})`)
+      .join(', ');
     if (summary.openPermutationCount === 0) {
       return `<span class="line-worldline-badge is-dead" title="Widerspruch: 0 offene Permutationen">0!</span>`;
     }
     if (summary.openPermutationCount === 1) {
-      return `<span class="line-worldline-badge is-naked" title="Naked Single: nur 1 offene Permutation übrig">1!</span>`;
+      return `<span class="line-worldline-badge is-derivable" title="Ableitbar: genau 1 Permutation übrig">1!</span>`;
     }
-    if (summary.openCount === 1 && summary.openPermutationCount > 1) {
-      return `<span class="line-worldline-badge is-narrowed" title="1 Bubble-Set, noch ${summary.openPermutationCount} Permutationen offen">${summary.openPermutationCount}p</span>`;
+    if (summary.commonUnpinnedSlots.length > 0) {
+      return `<span class="line-worldline-badge is-derivable" title="${summary.openPermutationCount} Permutationen offen · ableitbar: ${esc(commonTip)}">${summary.openPermutationCount}p</span>`;
     }
-    if (summary.openCount < totalCount) {
-      return `<span class="line-worldline-badge is-narrowed" title="${summary.openCount} von ${totalCount} Bubbles offen">${summary.openCount}?</span>`;
+    if (summary.openPermutationCount < summary.totalPermutationCount) {
+      return `<span class="line-worldline-badge is-narrowed" title="${summary.openPermutationCount} von ${summary.totalPermutationCount} Permutationen offen">${summary.openPermutationCount}p</span>`;
     }
     return '';
   };
