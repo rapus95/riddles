@@ -62,6 +62,74 @@ export function getLineBubbleSlots(
   return bubble.slots;
 }
 
+function addBoundedLineSegment(
+  doc: PuzzleDocument,
+  orientation: Orientation,
+  lineIndex: number,
+  cellPos: number,
+  out: Set<CellKey>,
+): void {
+  const lineLen = orientation === 'H' ? doc.setup.cols : doc.setup.rows;
+  if (cellPos < 0 || cellPos >= lineLen) return;
+
+  const breaksAfter = new Set<number>();
+
+  // 1. Setup barriers along this line
+  const barriers = orientation === 'H' ? doc.setup.hBarriers : doc.setup.vBarriers;
+  for (const k of barriers) {
+    const [rStr, cStr] = k.split(',');
+    const r = Number(rStr);
+    const c = Number(cStr);
+    if (orientation === 'H') {
+      if (r === lineIndex && c >= 0 && c < lineLen - 1) breaksAfter.add(c);
+    } else {
+      if (c === lineIndex && r >= 0 && r < lineLen - 1) breaksAfter.add(r);
+    }
+  }
+
+  // 2. Assigned bubble slot dividers on this line
+  const bubbleSlots = getLineBubbleSlots(doc, orientation, lineIndex);
+  if (bubbleSlots) {
+    for (const s of getSlotsRanges(bubbleSlots)) {
+      if (s.end >= 0 && s.end < lineLen - 1) breaksAfter.add(s.end);
+    }
+  }
+
+  // 3. Pinned slot edges on this line
+  for (const pin of doc.pinnedSlots ?? []) {
+    if (pin.orientation !== orientation || pin.lineIndex !== lineIndex) continue;
+    if (pin.start > 0 && pin.start <= lineLen - 1) breaksAfter.add(pin.start - 1);
+    const end = pin.start + pin.length - 1;
+    if (end >= 0 && end < lineLen - 1) breaksAfter.add(end);
+  }
+
+  // 4. Placed word edges in the same orientation on this line
+  const wordMap = new Map(doc.setup.words.map((w) => [w.id, w]));
+  for (const p of doc.placements) {
+    const w = wordMap.get(p.wordId);
+    if (!w || w.orientation !== orientation) continue;
+    const pLine = orientation === 'H' ? p.row : p.col;
+    if (pLine !== lineIndex) continue;
+    const start = orientation === 'H' ? p.col : p.row;
+    const end = start + w.length - 1;
+    if (start > 0 && start <= lineLen - 1) breaksAfter.add(start - 1);
+    if (end >= 0 && end < lineLen - 1) breaksAfter.add(end);
+  }
+
+  let segStart = cellPos;
+  while (segStart > 0 && !breaksAfter.has(segStart - 1)) {
+    segStart -= 1;
+  }
+  let segEnd = cellPos;
+  while (segEnd < lineLen - 1 && !breaksAfter.has(segEnd)) {
+    segEnd += 1;
+  }
+
+  for (let pos = segStart; pos <= segEnd; pos += 1) {
+    out.add(orientation === 'H' ? cellKey(lineIndex, pos) : cellKey(pos, lineIndex));
+  }
+}
+
 export function getActiveSlotCells(
   doc: PuzzleDocument,
   selectedCell: readonly [number, number] | null,
@@ -70,50 +138,8 @@ export function getActiveSlotCells(
   const result = new Set<CellKey>();
   if (!selectedCell) return result;
   const [sr, sc] = selectedCell;
-  const { rows, cols } = doc.setup;
-
-  if (facet !== 'V') {
-    const hSlots = getLineBubbleSlots(doc, 'H', sr);
-    if (hSlots) {
-      const slot = getSlotsRanges(hSlots).find((s) => sc >= s.start && sc <= s.end) ?? null;
-      if (slot) {
-        for (let c = slot.start; c <= slot.end && c < cols; c += 1) {
-          result.add(cellKey(sr, c));
-        }
-      }
-    } else {
-      const pin = (doc.pinnedSlots ?? []).find(
-        (p) => p.orientation === 'H' && p.lineIndex === sr && sc >= p.start && sc <= p.start + p.length - 1,
-      );
-      if (pin) {
-        for (let c = pin.start; c < pin.start + pin.length && c < cols; c += 1) {
-          result.add(cellKey(sr, c));
-        }
-      }
-    }
-  }
-
-  if (facet !== 'H') {
-    const vSlots = getLineBubbleSlots(doc, 'V', sc);
-    if (vSlots) {
-      const slot = getSlotsRanges(vSlots).find((s) => sr >= s.start && sr <= s.end) ?? null;
-      if (slot) {
-        for (let r = slot.start; r <= slot.end && r < rows; r += 1) {
-          result.add(cellKey(r, sc));
-        }
-      }
-    } else {
-      const pin = (doc.pinnedSlots ?? []).find(
-        (p) => p.orientation === 'V' && p.lineIndex === sc && sr >= p.start && sr <= p.start + p.length - 1,
-      );
-      if (pin) {
-        for (let r = pin.start; r < pin.start + pin.length && r < rows; r += 1) {
-          result.add(cellKey(r, sc));
-        }
-      }
-    }
-  }
-
+  if (facet !== 'V') addBoundedLineSegment(doc, 'H', sr, sc, result);
+  if (facet !== 'H') addBoundedLineSegment(doc, 'V', sc, sr, result);
   return result;
 }
 

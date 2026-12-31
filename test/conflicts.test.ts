@@ -706,4 +706,56 @@ describe('multiset evaluation, per-line orders, and worldline exclusions', () =>
     expect(isLinePermutationSoleOpen(summarySingle, b554.id, [4, 5, 5])).toBe(true);
     expect(isLinePermutationSoleOpen(summarySingle, b554.id, [5, 5, 4])).toBe(false);
   });
+
+  it('highlights full unbounded lines and stops at nearest known boundaries per axis', () => {
+    const base = createDocumentFromSetup(createPreset168());
+
+    // 1. Unbounded cell Z6·S6 (row 5, col 5) — no barriers/bubbles/pins/words
+    const vFull = getActiveSlotCells(base, [5, 5], 'V');
+    expect(vFull.size).toBe(12);
+    expect(vFull.has('0,5')).toBe(true);
+    expect(vFull.has('11,5')).toBe(true);
+    expect(vFull.has('5,4')).toBe(false);
+    expect(vFull.has('5,6')).toBe(false);
+
+    const hFull = getActiveSlotCells(base, [5, 5], 'H');
+    expect(hFull.size).toBe(14);
+    expect(hFull.has('5,0')).toBe(true);
+    expect(hFull.has('5,13')).toBe(true);
+    expect(hFull.has('4,5')).toBe(false);
+    expect(hFull.has('6,5')).toBe(false);
+
+    const bothFull = getActiveSlotCells(base, [5, 5], 'both');
+    expect(bothFull.size).toBe(25);
+
+    // 2. Barrier-bounded cell Z5·S2 (row 4, col 1 — vBarrier at 3,1; hBarrier at 4,4)
+    const vBarrier = getActiveSlotCells(base, [4, 1], 'V');
+    expect(vBarrier.size).toBe(8);
+    expect(vBarrier.has('4,1')).toBe(true);
+    expect(vBarrier.has('11,1')).toBe(true);
+    expect(vBarrier.has('3,1')).toBe(false);
+    expect(vBarrier.has('4,0')).toBe(false);
+    expect(vBarrier.has('4,2')).toBe(false);
+
+    const hBarrier = getActiveSlotCells(base, [4, 1], 'H');
+    expect(hBarrier.size).toBe(5);
+    expect(hBarrier.has('4,0')).toBe(true);
+    expect(hBarrier.has('4,4')).toBe(true);
+    expect(hBarrier.has('4,5')).toBe(false);
+    expect(hBarrier.has('5,1')).toBe(false);
+
+    const bothBarrier = getActiveSlotCells(base, [4, 1], 'both');
+    expect(bothBarrier.size).toBe(12);
+
+    // 3. Outside a placed word in the same orientation: stops at word edge
+    const docWord: PuzzleDocument = {
+      ...base,
+      placements: [{ wordId: 'H:ARNO', row: 5, col: 0, certainty: 'fact' }],
+    };
+    const hAfterWord = getActiveSlotCells(docWord, [5, 6], 'H');
+    expect(hAfterWord.size).toBe(10);
+    expect(hAfterWord.has('5,3')).toBe(false);
+    expect(hAfterWord.has('5,4')).toBe(true);
+    expect(hAfterWord.has('5,13')).toBe(true);
+  });
 });
