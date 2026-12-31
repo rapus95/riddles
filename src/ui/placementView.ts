@@ -6,12 +6,17 @@ import {
   evaluatePlacementCandidate,
   getCellSlotOptions,
 } from '../model/conflicts.ts';
-import { getLinePinnableSlots, summarizeLineWorldlines } from '../model/exclusions.ts';
+import {
+  getLinePinnableSlots,
+  isLinePermutationSoleOpen,
+  summarizeLineWorldlines,
+} from '../model/exclusions.ts';
 import {
   cellKey,
   type BubblePermutationStatus,
   type ClaimCertainty,
   type GridEvaluation,
+  type LineWorldlineSummary,
   type Orientation,
   type PlacementCandidate,
   type PuzzleDocument,
@@ -105,7 +110,7 @@ function renderPermutationStrip(
   bubbleId: string,
   permutations: readonly BubblePermutationStatus[],
   assignedOrder: readonly number[] | null,
-  openOrderCount: number,
+  summary: LineWorldlineSummary,
   claimMode: ClaimCertainty,
 ): string {
   return `<div class="perm-strip">
@@ -116,7 +121,10 @@ function renderPermutationStrip(
         const isOrderActive = sameOrderArray(assignedOrder, perm.order);
         const isImpossible = perm.severity === 'hard';
         const isExcluded = perm.exclusion !== null;
-        const isSoleOpen = openOrderCount === 1 && perm.isOpen && !isOrderActive;
+        const isSoleOpen =
+          !isOrderActive &&
+          perm.isOpen &&
+          isLinePermutationSoleOpen(summary, bubbleId, perm.order);
         const exclCert = perm.exclusion?.certainty;
         const cls = [
           'perm-chip',
@@ -177,6 +185,7 @@ function renderBubblePickerForLine(
   // Innerhalb jedes Rangs bleibt die kanonisch absteigende Sortierung aus summarizeLineWorldlines erhalten
   const sorted = [...summary.candidates].sort((a, b) => rank(a) - rank(b));
 
+  const lineTag = `${orientation === 'H' ? 'Z' : 'S'}${lineIndex + 1}`;
   const mainRow = sorted
     .map((cand) => {
       const b = cand.bubble;
@@ -186,6 +195,10 @@ function renderBubblePickerForLine(
         cand.isAssigned && summary.assignedOrder ? summary.assignedOrder : b.slots;
       const hasMultiplePerms = cand.permutations.length > 1;
       const isExpanded = state.expandedPermBubbleId === b.id;
+      const useLineRef =
+        summary.assignedBubbleId === null && summary.openPermutationCount > 0;
+      const refTotal = useLineRef ? summary.openPermutationCount : cand.viableOrderCount;
+      const permRatioLabel = `${cand.openOrderCount}/${refTotal}`;
       const sevCls =
         cand.eval.severity === 'hard'
           ? 'is-hard-conflict'
@@ -201,7 +214,7 @@ function renderBubblePickerForLine(
       const titleParts: string[] = [];
       if (cand.isAssigned) {
         titleParts.push(
-          `Aktiv in ${orientation === 'H' ? 'Z' : 'S'}${lineIndex + 1} (${displaySlots.join('+')})`,
+          `Aktiv in ${lineTag} (${displaySlots.join('+')})`,
         );
       } else if (isExcluded) {
         titleParts.push(
@@ -211,7 +224,9 @@ function renderBubblePickerForLine(
         titleParts.push(cand.eval.bestConflicts.map((c) => c.message).join(' · '));
       } else {
         titleParts.push(
-          `${cand.openOrderCount}/${cand.viableOrderCount} Anordnungen offen`,
+          useLineRef
+            ? `${cand.openOrderCount} von ${refTotal} offenen Anordnungen in ${lineTag}`
+            : `${cand.openOrderCount}/${cand.viableOrderCount} Anordnungen kompatibel`,
         );
       }
       if (isNaked) titleParts.push('Naked Single: letzte offene Bubble!');
@@ -224,7 +239,7 @@ function renderBubblePickerForLine(
         </button>
         ${
           hasMultiplePerms
-            ? `<button type="button" class="split-perm-toggle ${isExpanded ? 'is-open' : ''}" data-toggle-perm-bubble="${esc(b.id)}" title="Permutationen ein-/ausklappen">${cand.openOrderCount}/${cand.viableOrderCount} ▾</button>`
+            ? `<button type="button" class="split-perm-toggle ${isExpanded ? 'is-open' : ''}" data-toggle-perm-bubble="${esc(b.id)}" title="${useLineRef ? `${cand.openOrderCount} von ${refTotal} offenen Permutationen in ${lineTag} · ein-/ausklappen` : `${cand.openOrderCount}/${cand.viableOrderCount} Permutationen kompatibel · ein-/ausklappen`}">${permRatioLabel} ▾</button>`
             : ''
         }
         ${
@@ -249,15 +264,19 @@ function renderBubblePickerForLine(
     )
     .map((cand) => {
       const assignedForThis = cand.isAssigned ? summary.assignedOrder : null;
+      const permHeadRatio =
+        summary.assignedBubbleId === null
+          ? `${cand.openOrderCount}/${summary.openPermutationCount} in ${lineTag} offen`
+          : `${cand.openOrderCount}/${cand.viableOrderCount} kompatibel`;
       return `<div class="perm-block">
-        <span class="perm-block-head mono-num">${esc(cand.bubble.slots.join('+'))} Permutationen (${cand.openOrderCount}/${cand.viableOrderCount} offen):</span>
+        <span class="perm-block-head mono-num">${esc(cand.bubble.slots.join('+'))} Permutationen (${permHeadRatio}):</span>
         ${renderPermutationStrip(
           orientation,
           lineIndex,
           cand.bubble.id,
           cand.permutations,
           assignedForThis,
-          cand.openOrderCount,
+          summary,
           state.claimMode,
         )}
       </div>`;
@@ -388,6 +407,7 @@ function renderCandidateList(
   orientation: Orientation,
   wordMap: ReadonlyMap<string, WordEntry>,
   claimMode: ClaimCertainty,
+  isViewFiltered: boolean,
 ): { readonly html: string; readonly meta: string } {
   if (candidates.length === 0) {
     return {
@@ -407,7 +427,7 @@ function renderCandidateList(
     (c) => c.exclusion !== null && c.exclusion !== undefined,
   ).length;
   const nakedSingleKey =
-    !alreadyPlacedHere && openCandidates.length === 1
+    !isViewFiltered && !alreadyPlacedHere && openCandidates.length === 1
       ? `${openCandidates[0]!.word.id}@${openCandidates[0]!.startRow},${openCandidates[0]!.startCol}`
       : null;
 
@@ -477,8 +497,8 @@ function renderCandidateList(
   </div>`;
 
   const meta =
-    excludedCount > 0 || (!alreadyPlacedHere && openCandidates.length <= 1)
-      ? `<span class="worldline-meta ${openCandidates.length === 1 ? 'is-derivable' : openCandidates.length === 0 ? 'is-dead' : ''}">${openCandidates.length} offen${excludedCount > 0 ? ` · ${excludedCount} ✕` : ''}</span>`
+    excludedCount > 0 || (!isViewFiltered && !alreadyPlacedHere && openCandidates.length <= 1)
+      ? `<span class="worldline-meta ${!isViewFiltered && openCandidates.length === 1 ? 'is-derivable' : openCandidates.length === 0 ? 'is-dead' : ''}">${openCandidates.length} offen${excludedCount > 0 ? ` · ${excludedCount} ✕` : ''}</span>`
       : '';
   return { html, meta };
 }
@@ -516,9 +536,14 @@ function renderLogicMatrixTable(
     const cand = summary.candidates.find((c) => c.bubble.id === matrixPermTarget.bubbleId);
     if (cand) {
       const assignedForThis = cand.isAssigned ? summary.assignedOrder : null;
+      const drawerLineTag = `${orient === 'H' ? 'Z' : 'S'}${matrixPermTarget.lineIndex + 1}`;
+      const drawerRatio =
+        summary.assignedBubbleId === null
+          ? `${cand.openOrderCount}/${summary.openPermutationCount} in ${drawerLineTag} offen`
+          : `${cand.openOrderCount}/${cand.viableOrderCount} kompatibel`;
       permDrawerHtml = `<div class="lm-perm-drawer">
         <div class="lm-perm-drawer-head">
-          <strong class="mono-num">${orient === 'H' ? 'Z' : 'S'}${matrixPermTarget.lineIndex + 1} × ${esc(cand.bubble.slots.join('+'))} (${cand.openOrderCount}/${cand.viableOrderCount} offen)</strong>
+          <strong class="mono-num">${drawerLineTag} × ${esc(cand.bubble.slots.join('+'))} (${drawerRatio})</strong>
           <button type="button" class="btn btn-ghost btn-xs" data-close-perm-drawer="1">×</button>
         </div>
         ${renderPermutationStrip(
@@ -527,7 +552,7 @@ function renderLogicMatrixTable(
           cand.bubble.id,
           cand.permutations,
           assignedForThis,
-          cand.openOrderCount,
+          summary,
           state.claimMode,
         )}
       </div>`;
@@ -557,7 +582,8 @@ function renderLogicMatrixTable(
 
         let symbol = '·';
         let cls = 'lm-cell';
-        let title = `${orient === 'H' ? 'Z' : 'S'}${idx + 1} × ${b.slots.join('+')}`;
+        const lineTag = `${orient === 'H' ? 'Z' : 'S'}${idx + 1}`;
+        let title = `${lineTag} × ${b.slots.join('+')}`;
 
         if (isAssigned) {
           symbol = '✓';
@@ -576,13 +602,22 @@ function renderLogicMatrixTable(
           cls += ' is-open is-naked-single';
           title += ' · Naked Single (letzte offene Permutation)';
         } else if (summary.soleOpenBubbleId === b.id && cand.openOrderCount > 1) {
-          symbol = isPartial ? `${cand.openOrderCount}/${cand.viableOrderCount}` : `${cand.openOrderCount}p`;
+          const refTotal =
+            summary.assignedBubbleId === null && summary.openPermutationCount > 0
+              ? summary.openPermutationCount
+              : cand.viableOrderCount;
+          symbol = isPartial ? `${cand.openOrderCount}/${refTotal}` : `${cand.openOrderCount}p`;
           cls += isPartial ? ' is-open is-partial' : ' is-open';
           title += ` · einziges offenes Set, noch ${cand.openOrderCount} Permutationen offen`;
         } else if (isPartial) {
-          symbol = `${cand.openOrderCount}/${cand.viableOrderCount}`;
+          const useLineRef =
+            summary.assignedBubbleId === null && summary.openPermutationCount > 0;
+          const refTotal = useLineRef ? summary.openPermutationCount : cand.viableOrderCount;
+          symbol = `${cand.openOrderCount}/${refTotal}`;
           cls += ' is-open is-partial';
-          title += ` · ${cand.openOrderCount} von ${cand.viableOrderCount} Permutationen offen`;
+          title += useLineRef
+            ? ` · ${cand.openOrderCount} von ${refTotal} offenen Permutationen in ${lineTag}`
+            : ` · ${cand.openOrderCount} von ${cand.viableOrderCount} Permutationen kompatibel`;
         } else {
           symbol = cand.eval.severity === 'soft' ? '!' : '·';
           cls += cand.eval.severity === 'soft' ? ' is-open is-soft' : ' is-open';
@@ -780,6 +815,7 @@ export function renderPlacementView(
             orient,
             wordMap,
             state.claimMode,
+            filter.pattern.trim().length > 0 || charPos !== null,
           );
           const slotTag =
             opts.slotLength !== null

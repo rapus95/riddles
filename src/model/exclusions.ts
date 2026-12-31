@@ -321,3 +321,23 @@ export function getLinePinnableSlots(
 
   return out;
 }
+
+export function isLinePermutationSoleOpen(
+  summary: LineWorldlineSummary,
+  bubbleId: string,
+  order: readonly number[],
+): boolean {
+  if (
+    summary.assignedBubbleId !== null ||
+    summary.openPermutationCount !== 1 ||
+    summary.nakedSingleBubbleId !== bubbleId ||
+    summary.nakedSingleOrder === null ||
+    summary.nakedSingleOrder.length !== order.length
+  ) {
+    return false;
+  }
+  for (let i = 0; i < order.length; i += 1) {
+    if (summary.nakedSingleOrder[i] !== order[i]) return false;
+  }
+  return true;
+}

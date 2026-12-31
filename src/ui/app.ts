@@ -200,8 +200,8 @@ export function mountApp(root: HTMLElement): void {
       label: string,
       shortcut: string,
     ): string =>
-      `<button type="button" class="mode-pill is-mode-${mode} ${state.claimMode === mode ? 'is-active' : ''}" data-claim-mode="${mode}" title="Claim-Modus: ${label} (Shortcut: ${shortcut})">
-        <span>${icon}</span><span class="mode-label"> ${label}</span>
+      `<button type="button" role="radio" aria-checked="${state.claimMode === mode}" class="mode-pill is-mode-${mode} ${state.claimMode === mode ? 'is-active' : ''}" data-claim-mode="${mode}" title="Claim-Modus: ${label} (Shortcut: ${shortcut})">
+        <span class="mode-icon">${icon}</span><span class="mode-label-full"> ${label}</span><span class="mode-label-short">${shortcut}</span>
       </button>`;
 
     const branchHtml = state.branchSnapshot
@@ -218,40 +218,41 @@ export function mountApp(root: HTMLElement): void {
             <span class="brand-sub">${esc(state.doc.setup.name)}</span>
           </div>
         </div>
-        <div class="topbar-controls">
-          <div class="claim-mode-picker" role="group" aria-label="Claim-Modus">
-            ${modeBtn('fact', '✓', 'Fact', 'F')}
-            ${modeBtn('assumption', '?', 'Vermutung', 'G')}
-            ${modeBtn('backtracking', '⚑', 'Backtrack', 'B')}
-          </div>
-          <div class="topbar-actions">
-            ${progressBadge}
-            ${branchHtml}
-            <button type="button" class="btn btn-secondary btn-sm" id="btn-undo" ${state.past.length === 0 ? 'disabled' : ''} title="Rückgängig (Strg+Z)">↶</button>
-            <button type="button" class="btn btn-secondary btn-sm" id="btn-redo" ${state.future.length === 0 ? 'disabled' : ''} title="Wiederholen (Strg+Y)">↷</button>
-            <button type="button" class="btn btn-ghost btn-sm" id="btn-toggle-theme" title="Theme umschalten (OLED Schwarz / Slate)">${theme === 'oled' ? '☾ OLED' : '◐ Slate'}</button>
-            <button type="button" class="btn btn-ghost btn-sm hide-xs" id="btn-export" title="Als JSON speichern">Export</button>
-            <label class="btn btn-ghost btn-sm file-label hide-xs" title="JSON laden">
-              Import
-              <input type="file" id="input-import" accept="application/json" hidden />
-            </label>
-          </div>
+        <div class="topbar-actions">
+          ${progressBadge}
+          ${branchHtml}
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-undo" ${state.past.length === 0 ? 'disabled' : ''} title="Rückgängig (Strg+Z)">↶</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-redo" ${state.future.length === 0 ? 'disabled' : ''} title="Wiederholen (Strg+Y)">↷</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-toggle-theme" title="Theme umschalten (OLED Schwarz / Slate)">${theme === 'oled' ? '☾ OLED' : '◐ Slate'}</button>
+          <button type="button" class="btn btn-ghost btn-sm hide-xs" id="btn-export" title="Als JSON speichern">Export</button>
+          <label class="btn btn-ghost btn-sm file-label hide-xs" title="JSON laden">
+            Import
+            <input type="file" id="input-import" accept="application/json" hidden />
+          </label>
         </div>
       </header>
 
-      <div class="global-orient-bar ${state.activeOrientation === 'V' ? 'is-filtered-v' : state.activeOrientation === 'H' ? 'is-filtered-h' : 'is-unfiltered'}" role="group" aria-label="Ausrichtungs-Filter">
-        <button type="button" aria-pressed="${state.activeOrientation === 'V'}" class="global-orient-btn is-v ${state.activeOrientation === 'V' ? 'is-active' : ''}" data-toggle-orient="V" title="Nach Vertikal filtern · erneutes Antippen hebt Filter auf (Shortcut: T)">
-          <span class="global-orient-inner">
-            <span class="global-orient-title">Vertikal (${state.doc.setup.rows})</span>
-            <span class="orient-tab-meta">${countV} W</span>
-          </span>
-        </button>
-        <button type="button" aria-pressed="${state.activeOrientation === 'H'}" class="global-orient-btn is-h ${state.activeOrientation === 'H' ? 'is-active' : ''}" data-toggle-orient="H" title="Nach Horizontal filtern · erneutes Antippen hebt Filter auf (Shortcut: T)">
-          <span class="global-orient-inner">
-            <span class="global-orient-title">Horizontal (${state.doc.setup.cols})</span>
-            <span class="orient-tab-meta">${countH} W</span>
-          </span>
-        </button>
+      <div class="global-controls-bar" aria-label="Globale Filter und Claim-Modus">
+        <div class="global-orient-bar ${state.activeOrientation === 'V' ? 'is-filtered-v' : state.activeOrientation === 'H' ? 'is-filtered-h' : 'is-unfiltered'}" role="group" aria-label="Ausrichtungs-Filter">
+          <button type="button" aria-pressed="${state.activeOrientation === 'V'}" class="global-orient-btn is-v ${state.activeOrientation === 'V' ? 'is-active' : ''}" data-toggle-orient="V" title="Nach Vertikal filtern · erneutes Antippen hebt Filter auf (Shortcut: T)">
+            <span class="global-orient-inner">
+              <span class="global-orient-title"><span class="orient-label-full">Vertikal (${state.doc.setup.rows})</span><span class="orient-label-short">V (${state.doc.setup.rows})</span></span>
+              <span class="orient-tab-meta">${countV} W</span>
+            </span>
+          </button>
+          <button type="button" aria-pressed="${state.activeOrientation === 'H'}" class="global-orient-btn is-h ${state.activeOrientation === 'H' ? 'is-active' : ''}" data-toggle-orient="H" title="Nach Horizontal filtern · erneutes Antippen hebt Filter auf (Shortcut: T)">
+            <span class="global-orient-inner">
+              <span class="global-orient-title"><span class="orient-label-full">Horizontal (${state.doc.setup.cols})</span><span class="orient-label-short">H (${state.doc.setup.cols})</span></span>
+              <span class="orient-tab-meta">${countH} W</span>
+            </span>
+          </button>
+        </div>
+        <span class="global-controls-divider" aria-hidden="true"></span>
+        <div class="claim-mode-picker" role="radiogroup" aria-label="Claim-Modus">
+          ${modeBtn('fact', '✓', 'Fact', 'F')}
+          ${modeBtn('assumption', '?', 'Vermutung', 'G')}
+          ${modeBtn('backtracking', '⚑', 'Backtrack', 'B')}
+        </div>
       </div>
 
       <nav class="phase-stepper" aria-label="Arbeitsschritte">

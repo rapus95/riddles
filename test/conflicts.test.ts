@@ -9,7 +9,11 @@ import {
   getActiveSlotCells,
   getCellSlotOptions,
 } from '../src/model/conflicts.ts';
-import { getLinePinnableSlots, summarizeLineWorldlines } from '../src/model/exclusions.ts';
+import {
+  getLinePinnableSlots,
+  isLinePermutationSoleOpen,
+  summarizeLineWorldlines,
+} from '../src/model/exclusions.ts';
 import {
   createDocumentFromSetup,
   createMiniDemo,
@@ -669,5 +673,37 @@ describe('multiset evaluation, per-line orders, and worldline exclusions', () =>
     expect(both.has('7,1')).toBe(true);
 
     expect(getActiveSlotCells(doc, null, 'both').size).toBe(0);
+  });
+
+  it('evaluates 1! permutation singles strictly against the full line reference frame', () => {
+    const base = createDocumentFromSetup(createPreset168());
+    const b644: CombinatoricsBubble = { id: 'b644', orientation: 'H', slots: [6, 4, 4] };
+    const b554: CombinatoricsBubble = { id: 'b554', orientation: 'H', slots: [5, 5, 4] };
+    const docOpen: PuzzleDocument = {
+      ...base,
+      bubbles: [b644, b554],
+    };
+
+    // Row 0 of #168 has a horizontal barrier after col 4 -> 6+4+4 has 2 viable perms, 5+5+4 has 1 (4+5+5)
+    const summaryOpen = summarizeLineWorldlines(docOpen, 'H', 0);
+    const c644 = summaryOpen.candidates.find((c) => c.bubble.id === b644.id)!;
+    const c554 = summaryOpen.candidates.find((c) => c.bubble.id === b554.id)!;
+    expect(c644.openOrderCount).toBe(2);
+    expect(c554.openOrderCount).toBe(1);
+    expect(summaryOpen.openPermutationCount).toBe(3);
+    expect(isLinePermutationSoleOpen(summaryOpen, b554.id, [4, 5, 5])).toBe(false);
+
+    // Excluding 6+4+4 on row 0 leaves 4+5+5 as the sole open permutation in Z1
+    const docOnly554: PuzzleDocument = {
+      ...docOpen,
+      exclusions: {
+        lineBubbles: [{ orientation: 'H', lineIndex: 0, bubbleId: b644.id, certainty: 'fact' }],
+        wordPlacements: [],
+      },
+    };
+    const summarySingle = summarizeLineWorldlines(docOnly554, 'H', 0);
+    expect(summarySingle.openPermutationCount).toBe(1);
+    expect(isLinePermutationSoleOpen(summarySingle, b554.id, [4, 5, 5])).toBe(true);
+    expect(isLinePermutationSoleOpen(summarySingle, b554.id, [5, 5, 4])).toBe(false);
   });
 });

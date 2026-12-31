@@ -2113,27 +2113,39 @@ textarea:focus {
 }
 
 .claim-mode-picker {
+  flex: 0 0 auto;
   display: inline-flex;
+  align-items: center;
+  min-height: 42px;
   background: var(--surface-3);
   border: 1px solid var(--border);
   border-radius: 999px;
-  padding: 2px;
+  padding: 3px;
   gap: 2px;
 }
 
 .mode-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
   border: none;
   background: transparent;
   color: var(--muted);
   border-radius: 999px;
-  padding: 5px 10px;
+  padding: 5px 11px;
   font-size: 0.78rem;
   font-weight: 700;
   font-family: inherit;
   cursor: pointer;
   white-space: nowrap;
-  min-height: 30px;
+  min-height: 34px;
   transition: background 0.12s ease, color 0.12s ease;
+}
+
+.mode-label-short,
+.orient-label-short {
+  display: none;
 }
 
 .mode-pill.is-active.is-mode-fact {
@@ -2711,27 +2723,12 @@ textarea:focus {
 /* Smartphone Optimization (<= 640px) */
 @media (max-width: 640px) {
   .topbar {
-    padding: 8px 10px;
-    gap: 8px;
-  }
-
-  .topbar-controls {
-    width: 100%;
-    justify-content: space-between;
+    padding: 7px 10px;
     gap: 6px;
   }
 
   .hide-xs {
     display: none !important;
-  }
-
-  .mode-pill {
-    padding: 5px 8px;
-    font-size: 0.74rem;
-  }
-
-  .mode-label {
-    display: none;
   }
 
   .phase-stepper {
@@ -3779,15 +3776,32 @@ textarea:focus {
   }
 }
 
-/* Global Orientation Filter-Facet Bar (2 colored toggle buttons, matrix order V then H) */
+/* Global Controls Bar: distinct V/H filter toggles + divider + fused F/G/B radio pill */
+.global-controls-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 1480px;
+  width: 100%;
+  margin: 10px auto 0;
+  padding: 0 16px;
+}
+
+.global-controls-divider {
+  display: block;
+  width: 1px;
+  height: 28px;
+  background: var(--border);
+  flex-shrink: 0;
+}
+
+/* Global Orientation Filter-Facet Bar (2 separate colored toggle chips, matrix order V then H) */
 .global-orient-bar {
+  flex: 1 1 auto;
+  min-width: 0;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
-  padding: 6px;
-  border-radius: 12px;
-  border: 1px solid var(--border);
-  background: var(--surface);
 }
 
 .global-orient-btn {
@@ -3884,9 +3898,57 @@ textarea:focus {
 }
 
 @media (max-width: 640px) {
-  .global-orient-btn {
+  .global-controls-bar {
+    order: -1;
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    margin: 0;
     padding: 6px 8px;
-    font-size: 0.8rem;
+    gap: 8px;
+    background: var(--topbar-bg);
+    border-bottom: 1px solid var(--border);
+    backdrop-filter: blur(8px);
+  }
+
+  .global-controls-divider {
+    height: 24px;
+  }
+
+  .global-orient-bar {
+    gap: 5px;
+  }
+
+  .global-orient-btn {
+    min-height: 36px;
+    padding: 4px 6px;
+    border-radius: 8px;
+    font-size: 0.78rem;
+  }
+
+  .orient-label-full,
+  .global-orient-btn .orient-tab-meta,
+  .mode-label-full {
+    display: none;
+  }
+
+  .orient-label-short,
+  .mode-label-short {
+    display: inline;
+  }
+
+  .claim-mode-picker {
+    min-height: 36px;
+    padding: 2px;
+    gap: 2px;
+    flex-shrink: 0;
+  }
+
+  .mode-pill {
+    min-height: 30px;
+    padding: 0 8px;
+    font-size: 0.76rem;
+    gap: 3px;
   }
 }
 
