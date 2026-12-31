@@ -76,21 +76,15 @@ export type PlacementViewCallbacks = {
 };
 
 function nextCertainty(cur: ClaimCertainty): ClaimCertainty {
-  if (cur === 'assumption') return 'fact';
-  if (cur === 'fact') return 'backtracking';
-  return 'assumption';
+  return cur === 'assumption' ? 'fact' : 'assumption';
 }
 
 function certaintyIcon(c: ClaimCertainty): string {
-  if (c === 'fact') return '✓';
-  if (c === 'backtracking') return '⚑';
-  return '?';
+  return c === 'fact' ? '✓' : '?';
 }
 
 function certaintyLabel(c: ClaimCertainty): string {
-  if (c === 'fact') return 'Fact';
-  if (c === 'backtracking') return 'Backtrack';
-  return 'Vermutung';
+  return c === 'fact' ? 'Fact' : 'Vermutung';
 }
 
 function sameOrderArray(

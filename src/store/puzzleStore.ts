@@ -19,8 +19,8 @@ import { createDocumentFromSetup, createPreset168 } from '../model/presets.ts';
 import {
   cellKey,
   type AppStep,
-  type BranchSnapshot,
   type BubbleScenario,
+  type Checkpoint,
   type ClaimCertainty,
   type CombinatoricsBubble,
   type LineBubbleCertainties,
@@ -49,10 +49,15 @@ export type MatrixPermTarget = {
   readonly bubbleId: string;
 };
 
+export type HistoryEntry = {
+  readonly doc: PuzzleDocument;
+  readonly checkpoints: readonly Checkpoint[];
+};
+
 export type StoreState = {
   readonly doc: PuzzleDocument;
-  readonly past: readonly PuzzleDocument[];
-  readonly future: readonly PuzzleDocument[];
+  readonly past: readonly HistoryEntry[];
+  readonly future: readonly HistoryEntry[];
   readonly step: AppStep;
   readonly selectedCell: readonly [number, number] | null;
   readonly activeBubbleId: string | null;
@@ -65,7 +70,7 @@ export type StoreState = {
   readonly matrixPermTarget: MatrixPermTarget | null;
   readonly linkSourceWordId: string | null;
   readonly claimMode: ClaimCertainty;
-  readonly branchSnapshot: BranchSnapshot | null;
+  readonly checkpoints: readonly Checkpoint[];
   readonly verticalWordLayout: boolean;
   readonly crossToggleLetters: readonly string[];
   readonly crossToggleLengths: readonly number[];
@@ -78,6 +83,7 @@ export type StoreState = {
 };
 
 const MAX_HISTORY = 80;
+const MAX_CHECKPOINTS = 16;
 let idCounter = 1;
 
 function nextId(prefix: string): string {
@@ -89,11 +95,28 @@ function commitDoc(
   state: StoreState,
   nextDoc: PuzzleDocument,
   overrides?: Partial<Omit<StoreState, 'doc' | 'past' | 'future'>>,
+  actionLabel?: string,
 ): StoreState {
-  const past = [...state.past.slice(-(MAX_HISTORY - 1)), state.doc];
+  const past: readonly HistoryEntry[] = [
+    ...state.past.slice(-(MAX_HISTORY - 1)),
+    { doc: state.doc, checkpoints: state.checkpoints },
+  ];
+  let nextCheckpoints = overrides?.checkpoints ?? state.checkpoints;
+  if (overrides?.checkpoints === undefined && state.checkpoints.length > 0) {
+    const topIdx = state.checkpoints.length - 1;
+    nextCheckpoints = state.checkpoints.map((cp, idx) => ({
+      ...cp,
+      branchAction:
+        idx === topIdx && cp.branchAction === null && actionLabel
+          ? actionLabel
+          : cp.branchAction,
+      stepsSince: cp.stepsSince + 1,
+    }));
+  }
   return {
     ...state,
     ...overrides,
+    checkpoints: nextCheckpoints,
     doc: nextDoc,
     past,
     future: [],
@@ -123,7 +146,7 @@ export function createInitialStore(setup?: PuzzleSetup): StoreState {
     matrixPermTarget: null,
     linkSourceWordId: null,
     claimMode: 'assumption',
-    branchSnapshot: null,
+    checkpoints: [],
     verticalWordLayout: false,
     crossToggleLetters: [],
     crossToggleLengths: [],
@@ -205,10 +228,16 @@ export function setPlacementCertainty(
   wordId: string,
   certainty: ClaimCertainty,
 ): StoreState {
+  const wText = state.doc.setup.words.find((w) => w.id === wordId)?.text ?? wordId;
   const placements = state.doc.placements.map((p) =>
     p.wordId === wordId ? { ...p, certainty } : p,
   );
-  return commitDoc(state, { ...state.doc, placements });
+  return commitDoc(
+    state,
+    { ...state.doc, placements },
+    undefined,
+    `${certainty === 'fact' ? '✓' : '?'} ${wText}`,
+  );
 }
 
 export function setLineBubbleCertainty(
@@ -222,29 +251,73 @@ export function setLineBubbleCertainty(
     orientation === 'H'
       ? { H: { ...prev.H, [lineIndex]: certainty }, V: prev.V }
       : { H: prev.H, V: { ...prev.V, [lineIndex]: certainty } };
-  return commitDoc(state, { ...state.doc, lineBubbleCertainty });
+  return commitDoc(
+    state,
+    { ...state.doc, lineBubbleCertainty },
+    undefined,
+    `${certainty === 'fact' ? '✓' : '?'} ${orientation === 'H' ? 'Z' : 'S'}${lineIndex + 1}`,
+  );
 }
 
-export function createBranch(state: StoreState, label?: string): StoreState {
-  const branchSnapshot: BranchSnapshot = {
+export function pushCheckpoint(state: StoreState, label?: string): StoreState {
+  const nextIndex = state.checkpoints.length + 1;
+  const cp: Checkpoint = {
+    id: nextId('cp'),
     doc: state.doc,
-    label: label ?? `Branch (${new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })})`,
+    label:
+      label ??
+      `CP ${nextIndex} (${new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })})`,
     createdAt: Date.now(),
+    branchAction: null,
+    stepsSince: 0,
   };
-  return { ...state, branchSnapshot };
+  const checkpoints = [...state.checkpoints.slice(-(MAX_CHECKPOINTS - 1)), cp];
+  return { ...state, checkpoints };
 }
 
-export function restoreBranch(state: StoreState): StoreState {
-  if (!state.branchSnapshot) return state;
-  return commitDoc(state, state.branchSnapshot.doc, {
-    branchSnapshot: null,
+export function backtrackToCheckpoint(
+  state: StoreState,
+  checkpointId?: string,
+): StoreState {
+  if (state.checkpoints.length === 0) return state;
+  const idx = checkpointId
+    ? state.checkpoints.findIndex((c) => c.id === checkpointId)
+    : state.checkpoints.length - 1;
+  if (idx < 0) return state;
+  const target = state.checkpoints[idx]!;
+  const remaining = state.checkpoints.slice(0, idx).map((cp) => {
+    const nextSteps = Math.max(0, cp.stepsSince - target.stepsSince);
+    return {
+      ...cp,
+      stepsSince: nextSteps,
+      branchAction: nextSteps === 0 ? null : cp.branchAction,
+    };
+  });
+  return commitDoc(state, target.doc, {
+    checkpoints: remaining,
     selectedCell: null,
     pendingAlignDialog: null,
   });
 }
 
-export function discardBranch(state: StoreState): StoreState {
-  return { ...state, branchSnapshot: null };
+export function acceptCheckpoint(
+  state: StoreState,
+  checkpointId?: string,
+): StoreState {
+  if (state.checkpoints.length === 0) return state;
+  const idx = checkpointId
+    ? state.checkpoints.findIndex((c) => c.id === checkpointId)
+    : state.checkpoints.length - 1;
+  if (idx < 0) return state;
+  return {
+    ...state,
+    checkpoints: state.checkpoints.filter((_, i) => i !== idx),
+  };
+}
+
+export function acceptAllCheckpoints(state: StoreState): StoreState {
+  if (state.checkpoints.length === 0) return state;
+  return { ...state, checkpoints: [] };
 }
 
 export function coupleCellIntersection(
@@ -510,10 +583,15 @@ export function toggleVBarrier(state: StoreState, row: number, col: number): Sto
   const vBarriers = exists
     ? state.doc.setup.vBarriers.filter((k) => k !== key)
     : [...state.doc.setup.vBarriers, key].sort();
-  return commitDoc(state, {
-    ...state.doc,
-    setup: { ...state.doc.setup, vBarriers },
-  });
+  return commitDoc(
+    state,
+    {
+      ...state.doc,
+      setup: { ...state.doc.setup, vBarriers },
+    },
+    undefined,
+    `Grenze Z${row + 1}·S${col + 1}`,
+  );
 }
 
 export function toggleHBarrier(state: StoreState, row: number, col: number): StoreState {
@@ -525,10 +603,15 @@ export function toggleHBarrier(state: StoreState, row: number, col: number): Sto
   const hBarriers = exists
     ? state.doc.setup.hBarriers.filter((k) => k !== key)
     : [...state.doc.setup.hBarriers, key].sort();
-  return commitDoc(state, {
-    ...state.doc,
-    setup: { ...state.doc.setup, hBarriers },
-  });
+  return commitDoc(
+    state,
+    {
+      ...state.doc,
+      setup: { ...state.doc.setup, hBarriers },
+    },
+    undefined,
+    `Grenze Z${row + 1}·S${col + 1}`,
+  );
 }
 
 export function setFixedLetter(
@@ -553,10 +636,15 @@ export function setFixedLetter(
     nextFixed[key] = ch;
   }
 
-  return commitDoc(state, {
-    ...state.doc,
-    setup: { ...state.doc.setup, fixedLetters: nextFixed },
-  });
+  return commitDoc(
+    state,
+    {
+      ...state.doc,
+      setup: { ...state.doc.setup, fixedLetters: nextFixed },
+    },
+    undefined,
+    `Fix ${normalized ? normalized[0] : '×'} @ Z${row + 1}·S${col + 1}`,
+  );
 }
 
 export function setWordList(
@@ -590,6 +678,7 @@ export function setWordList(
 
 export function loadPresetSetup(state: StoreState, setup: PuzzleSetup): StoreState {
   return commitDoc(state, createDocumentFromSetup(setup), {
+    checkpoints: [],
     selectedCell: null,
     activeBubbleId: null,
     pendingAlignDialog: null,
@@ -656,6 +745,7 @@ export function createBubble(
       bubbles: sortBubblesCanonical([...state.doc.bubbles, bubble]),
     },
     { activeBubbleId: id },
+    slots.length > 0 ? `Bubble ${slots.join('+')}` : 'Neue Bubble',
   );
 }
 
@@ -688,6 +778,7 @@ export function appendBubbleSlot(
       exclusions: { lineBubbles: lineBubblesExcl, wordPlacements: prevExcl.wordPlacements },
     },
     { activeBubbleId: bubbleId },
+    `Bubble ${nextSlots.join('+')}`,
   );
 }
 
@@ -715,12 +806,18 @@ export function removeBubbleSlot(
   const lineBubblesExcl = prevExcl.lineBubbles.filter(
     (e) => !(e.bubbleId === bubbleId && e.order !== undefined),
   );
-  return commitDoc(state, {
-    ...state.doc,
-    bubbles,
-    lineBubbleOrders: stripLineOrdersForBubble(state.doc, bubbleId),
-    exclusions: { lineBubbles: lineBubblesExcl, wordPlacements: prevExcl.wordPlacements },
-  });
+  const updatedSlots = bubbles.find((b) => b.id === bubbleId)?.slots ?? [];
+  return commitDoc(
+    state,
+    {
+      ...state.doc,
+      bubbles,
+      lineBubbleOrders: stripLineOrdersForBubble(state.doc, bubbleId),
+      exclusions: { lineBubbles: lineBubblesExcl, wordPlacements: prevExcl.wordPlacements },
+    },
+    undefined,
+    updatedSlots.length > 0 ? `Bubble ${updatedSlots.join('+')}` : 'Bubble ×',
+  );
 }
 
 export function deleteBubble(state: StoreState, bubbleId: string): StoreState {
@@ -755,7 +852,11 @@ export function deleteBubble(state: StoreState, bubbleId: string): StoreState {
     if (!(bubbleId in s.counts)) return s;
     const counts = { ...s.counts };
     delete counts[bubbleId];
-    return { ...s, counts };
+    return {
+      ...s,
+      counts,
+      ...(s.certainty !== undefined ? { certainty: normalizeCertainty(s.certainty) } : {}),
+    };
   });
 
   const prevExcl = state.doc.exclusions ?? EMPTY_EXCLUSIONS;
@@ -777,6 +878,7 @@ export function deleteBubble(state: StoreState, bubbleId: string): StoreState {
       exclusions,
     },
     { activeBubbleId },
+    'Bubble ×',
   );
 }
 
@@ -828,7 +930,11 @@ export function mergeBubbles(
     const counts: Record<string, number> = { ...s.counts };
     delete counts[sourceBubbleId];
     counts[targetBubbleId] = tgtCount + srcCount;
-    return { ...s, counts };
+    return {
+      ...s,
+      counts,
+      ...(s.certainty !== undefined ? { certainty: normalizeCertainty(s.certainty) } : {}),
+    };
   });
 
   // Remap + dedupliziere Ausschlüsse
@@ -862,6 +968,7 @@ export function mergeBubbles(
       },
     },
     { activeBubbleId: targetBubbleId },
+    `Bubble ${mergedSlots.join('+')}`,
   );
 }
 
@@ -876,19 +983,27 @@ export function addWordLink(
   if (state.doc.links.some((l) => l.id === id)) {
     return { ...state, pendingAlignDialog: null, linkSourceWordId: null };
   }
+  const hText = state.doc.setup.words.find((w) => w.id === hWordId)?.text ?? hWordId;
+  const vText = state.doc.setup.words.find((w) => w.id === vWordId)?.text ?? vWordId;
   const link: WordLink = { id, hWordId, vWordId, hIndex, vIndex, certainty: state.claimMode };
   return commitDoc(
     state,
     { ...state.doc, links: [...state.doc.links, link] },
     { pendingAlignDialog: null, linkSourceWordId: null },
+    `Kreuz ${hText}×${vText}`,
   );
 }
 
 export function removeWordLink(state: StoreState, linkId: string): StoreState {
-  return commitDoc(state, {
-    ...state.doc,
-    links: state.doc.links.filter((l) => l.id !== linkId),
-  });
+  return commitDoc(
+    state,
+    {
+      ...state.doc,
+      links: state.doc.links.filter((l) => l.id !== linkId),
+    },
+    undefined,
+    'Kreuz ×',
+  );
 }
 
 export function assignLineBubble(
@@ -942,13 +1057,19 @@ export function assignLineBubble(
     wordPlacements: prevExcl.wordPlacements,
   };
 
-  return commitDoc(state, {
-    ...state.doc,
-    lineBubbles: nextLineBubbles,
-    lineBubbleOrders,
-    lineBubbleCertainty,
-    exclusions,
-  });
+  const lineTag = `${orientation === 'H' ? 'Z' : 'S'}${lineIndex + 1}`;
+  return commitDoc(
+    state,
+    {
+      ...state.doc,
+      lineBubbles: nextLineBubbles,
+      lineBubbleOrders,
+      lineBubbleCertainty,
+      exclusions,
+    },
+    undefined,
+    `${lineTag} = ${order.join('+')}`,
+  );
 }
 
 export function clearLineBubble(
@@ -977,12 +1098,17 @@ export function clearLineBubble(
     orientation === 'H'
       ? { H: nextCertMap, V: prevCert.V }
       : { H: prevCert.H, V: nextCertMap };
-  return commitDoc(state, {
-    ...state.doc,
-    lineBubbles,
-    lineBubbleOrders,
-    lineBubbleCertainty,
-  });
+  return commitDoc(
+    state,
+    {
+      ...state.doc,
+      lineBubbles,
+      lineBubbleOrders,
+      lineBubbleCertainty,
+    },
+    undefined,
+    `${orientation === 'H' ? 'Z' : 'S'}${lineIndex + 1} Bubble ×`,
+  );
 }
 
 export function cycleLineBubbleOrder(
@@ -1006,7 +1132,12 @@ export function cycleLineBubbleOrder(
     orientation === 'H'
       ? { H: { ...prevOrders.H, [lineIndex]: next }, V: prevOrders.V }
       : { H: prevOrders.H, V: { ...prevOrders.V, [lineIndex]: next } };
-  return commitDoc(state, { ...state.doc, lineBubbleOrders });
+  return commitDoc(
+    state,
+    { ...state.doc, lineBubbleOrders },
+    undefined,
+    `${orientation === 'H' ? 'Z' : 'S'}${lineIndex + 1} ↻ ${next.join('+')}`,
+  );
 }
 
 export function togglePinnedSlot(
@@ -1016,6 +1147,7 @@ export function togglePinnedSlot(
   start: number,
   length: number,
 ): StoreState {
+  const lineTag = `${orientation === 'H' ? 'Z' : 'S'}${lineIndex + 1}`;
   const prev = state.doc.pinnedSlots ?? [];
   const existingExact = prev.find(
     (p) =>
@@ -1025,10 +1157,15 @@ export function togglePinnedSlot(
       p.length === length,
   );
   if (existingExact) {
-    return commitDoc(state, {
-      ...state.doc,
-      pinnedSlots: prev.filter((p) => p !== existingExact),
-    });
+    return commitDoc(
+      state,
+      {
+        ...state.doc,
+        pinnedSlots: prev.filter((p) => p !== existingExact),
+      },
+      undefined,
+      `Pin × ${lineTag} ${length}er`,
+    );
   }
 
   const end = start + length - 1;
@@ -1045,10 +1182,15 @@ export function togglePinnedSlot(
     length,
     certainty: state.claimMode,
   };
-  return commitDoc(state, {
-    ...state.doc,
-    pinnedSlots: [...kept, nextPin],
-  });
+  return commitDoc(
+    state,
+    {
+      ...state.doc,
+      pinnedSlots: [...kept, nextPin],
+    },
+    undefined,
+    `Pin ${lineTag} ${length}er`,
+  );
 }
 
 export function toggleLineBubbleExclusion(
@@ -1069,21 +1211,28 @@ export function toggleLineBubbleExclusion(
   );
 
   // Wenn ganze Bubble oder alle gültigen Permutationen ausgeschlossen sind -> komplett wiederherstellen
+  const lineTag = `${orientation === 'H' ? 'Z' : 'S'}${lineIndex + 1}`;
+  const slotsLabel = cand?.bubble.slots.join('+') ?? bubbleId;
   if (hasWhole || cand?.isEffectivelyExcluded) {
-    return commitDoc(state, {
-      ...state.doc,
-      exclusions: {
-        lineBubbles: prevExcl.lineBubbles.filter(
-          (e) =>
-            !(
-              e.orientation === orientation &&
-              e.lineIndex === lineIndex &&
-              e.bubbleId === bubbleId
-            ),
-        ),
-        wordPlacements: prevExcl.wordPlacements,
+    return commitDoc(
+      state,
+      {
+        ...state.doc,
+        exclusions: {
+          lineBubbles: prevExcl.lineBubbles.filter(
+            (e) =>
+              !(
+                e.orientation === orientation &&
+                e.lineIndex === lineIndex &&
+                e.bubbleId === bubbleId
+              ),
+          ),
+          wordPlacements: prevExcl.wordPlacements,
+        },
       },
-    });
+      undefined,
+      `${lineTag} ↺ ${slotsLabel}`,
+    );
   }
 
   const nextEntry: LineBubbleExclusion = {
@@ -1137,7 +1286,7 @@ export function toggleLineBubbleExclusion(
     };
   }
 
-  return commitDoc(state, nextDoc);
+  return commitDoc(state, nextDoc, undefined, `${lineTag} ≠ ${slotsLabel}`);
 }
 
 export function toggleLineBubbleOrderExclusion(
@@ -1149,6 +1298,8 @@ export function toggleLineBubbleOrderExclusion(
 ): StoreState {
   const bubble = state.doc.bubbles.find((b) => b.id === bubbleId);
   if (!bubble || !sameMultiset(order, bubble.slots)) return state;
+  const lineTag = `${orientation === 'H' ? 'Z' : 'S'}${lineIndex + 1}`;
+  const orderLabel = order.join('+');
 
   const prevExcl = state.doc.exclusions ?? EMPTY_EXCLUSIONS;
   const explicitIdx = prevExcl.lineBubbles.findIndex(
@@ -1160,13 +1311,18 @@ export function toggleLineBubbleOrderExclusion(
       sameOrderList(e.order, order),
   );
   if (explicitIdx >= 0) {
-    return commitDoc(state, {
-      ...state.doc,
-      exclusions: {
-        lineBubbles: prevExcl.lineBubbles.filter((_, i) => i !== explicitIdx),
-        wordPlacements: prevExcl.wordPlacements,
+    return commitDoc(
+      state,
+      {
+        ...state.doc,
+        exclusions: {
+          lineBubbles: prevExcl.lineBubbles.filter((_, i) => i !== explicitIdx),
+          wordPlacements: prevExcl.wordPlacements,
+        },
       },
-    });
+      undefined,
+      `${lineTag} ↺ ${orderLabel}`,
+    );
   }
 
   // Wenn ganze Bubble ausgeschlossen war: in explizite Ausschlüsse für alle ANDEREN Permutationen aufspalten
@@ -1186,23 +1342,28 @@ export function toggleLineBubbleOrderExclusion(
       order: [...p],
       certainty: wholeExcl.certainty,
     }));
-    return commitDoc(state, {
-      ...state.doc,
-      exclusions: {
-        lineBubbles: [
-          ...prevExcl.lineBubbles.filter(
-            (e) =>
-              !(
-                e.orientation === orientation &&
-                e.lineIndex === lineIndex &&
-                e.bubbleId === bubbleId
-              ),
-          ),
-          ...replacement,
-        ],
-        wordPlacements: prevExcl.wordPlacements,
+    return commitDoc(
+      state,
+      {
+        ...state.doc,
+        exclusions: {
+          lineBubbles: [
+            ...prevExcl.lineBubbles.filter(
+              (e) =>
+                !(
+                  e.orientation === orientation &&
+                  e.lineIndex === lineIndex &&
+                  e.bubbleId === bubbleId
+                ),
+            ),
+            ...replacement,
+          ],
+          wordPlacements: prevExcl.wordPlacements,
+        },
       },
-    });
+      undefined,
+      `${lineTag} ↺ ${orderLabel}`,
+    );
   }
 
   const nextEntry: LineBubbleExclusion = {
@@ -1250,7 +1411,7 @@ export function toggleLineBubbleOrderExclusion(
     }
   }
 
-  return commitDoc(state, nextDoc);
+  return commitDoc(state, nextDoc, undefined, `${lineTag} ≠ ${orderLabel}`);
 }
 
 export function toggleWordPlacementExclusion(
@@ -1259,18 +1420,24 @@ export function toggleWordPlacementExclusion(
   row: number,
   col: number,
 ): StoreState {
+  const wordText = state.doc.setup.words.find((w) => w.id === wordId)?.text ?? wordId;
   const prevExcl = state.doc.exclusions ?? EMPTY_EXCLUSIONS;
   const existingIdx = prevExcl.wordPlacements.findIndex(
     (e) => e.wordId === wordId && e.row === row && e.col === col,
   );
   if (existingIdx >= 0) {
-    return commitDoc(state, {
-      ...state.doc,
-      exclusions: {
-        lineBubbles: prevExcl.lineBubbles,
-        wordPlacements: prevExcl.wordPlacements.filter((_, i) => i !== existingIdx),
+    return commitDoc(
+      state,
+      {
+        ...state.doc,
+        exclusions: {
+          lineBubbles: prevExcl.lineBubbles,
+          wordPlacements: prevExcl.wordPlacements.filter((_, i) => i !== existingIdx),
+        },
       },
-    });
+      undefined,
+      `↺ ${wordText} @ Z${row + 1}·S${col + 1}`,
+    );
   }
 
   const nextEntry: WordPlacementExclusion = {
@@ -1282,14 +1449,19 @@ export function toggleWordPlacementExclusion(
   const placements = state.doc.placements.filter(
     (p) => !(p.wordId === wordId && p.row === row && p.col === col),
   );
-  return commitDoc(state, {
-    ...state.doc,
-    placements,
-    exclusions: {
-      lineBubbles: prevExcl.lineBubbles,
-      wordPlacements: [...prevExcl.wordPlacements, nextEntry],
+  return commitDoc(
+    state,
+    {
+      ...state.doc,
+      placements,
+      exclusions: {
+        lineBubbles: prevExcl.lineBubbles,
+        wordPlacements: [...prevExcl.wordPlacements, nextEntry],
+      },
     },
-  });
+    undefined,
+    `≠ ${wordText} @ Z${row + 1}·S${col + 1}`,
+  );
 }
 
 export function placeWordWithCluster(
@@ -1314,14 +1486,21 @@ export function placeWordWithCluster(
     const p = projectedMap.get(e.wordId);
     return !(p && p.row === e.row && p.col === e.col);
   });
-  return commitDoc(state, {
-    ...state.doc,
-    placements,
-    exclusions: {
-      lineBubbles: prevExcl.lineBubbles,
-      wordPlacements,
+  const wordText = state.doc.setup.words.find((w) => w.id === wordId)?.text ?? wordId;
+  const extraCount = projected.length - 1;
+  return commitDoc(
+    state,
+    {
+      ...state.doc,
+      placements,
+      exclusions: {
+        lineBubbles: prevExcl.lineBubbles,
+        wordPlacements,
+      },
     },
-  });
+    undefined,
+    `${wordText} @ Z${row + 1}·S${col + 1}${extraCount > 0 ? ` +${extraCount}` : ''}`,
+  );
 }
 
 export function movePlacedWord(
@@ -1338,24 +1517,35 @@ export function removePlacement(
   wordId: string,
   includeCluster = false,
 ): StoreState {
+  const wordText = state.doc.setup.words.find((w) => w.id === wordId)?.text ?? wordId;
   if (!includeCluster) {
-    return commitDoc(state, {
-      ...state.doc,
-      placements: state.doc.placements.filter((p) => p.wordId !== wordId),
-    });
+    return commitDoc(
+      state,
+      {
+        ...state.doc,
+        placements: state.doc.placements.filter((p) => p.wordId !== wordId),
+      },
+      undefined,
+      `− ${wordText}`,
+    );
   }
   const clusters = buildAnchorClusters(state.doc.setup.words, state.doc.links);
   const cluster = getClusterForWord(wordId, clusters);
   const removeSet = new Set(cluster ? cluster.members.map((m) => m.wordId) : [wordId]);
-  return commitDoc(state, {
-    ...state.doc,
-    placements: state.doc.placements.filter((p) => !removeSet.has(p.wordId)),
-  });
+  return commitDoc(
+    state,
+    {
+      ...state.doc,
+      placements: state.doc.placements.filter((p) => !removeSet.has(p.wordId)),
+    },
+    undefined,
+    `− ${wordText}${removeSet.size > 1 ? ` +${removeSet.size - 1}` : ''}`,
+  );
 }
 
 export function clearAllPlacements(state: StoreState): StoreState {
   if (state.doc.placements.length === 0) return state;
-  return commitDoc(state, { ...state.doc, placements: [] });
+  return commitDoc(state, { ...state.doc, placements: [] }, undefined, 'Gitter geleert');
 }
 
 export function undo(state: StoreState): StoreState {
@@ -1363,9 +1553,13 @@ export function undo(state: StoreState): StoreState {
   const previous = state.past[state.past.length - 1]!;
   return {
     ...state,
-    doc: previous,
+    doc: previous.doc,
+    checkpoints: previous.checkpoints,
     past: state.past.slice(0, -1),
-    future: [state.doc, ...state.future.slice(0, MAX_HISTORY - 1)],
+    future: [
+      { doc: state.doc, checkpoints: state.checkpoints },
+      ...state.future.slice(0, MAX_HISTORY - 1),
+    ],
   };
 }
 
@@ -1374,8 +1568,12 @@ export function redo(state: StoreState): StoreState {
   const next = state.future[0]!;
   return {
     ...state,
-    doc: next,
-    past: [...state.past.slice(-(MAX_HISTORY - 1)), state.doc],
+    doc: next.doc,
+    checkpoints: next.checkpoints,
+    past: [
+      ...state.past.slice(-(MAX_HISTORY - 1)),
+      { doc: state.doc, checkpoints: state.checkpoints },
+    ],
     future: state.future.slice(1),
   };
 }
@@ -1386,6 +1584,10 @@ export function serializeDocument(doc: PuzzleDocument): string {
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function normalizeCertainty(c: unknown): ClaimCertainty {
+  return c === 'fact' ? 'fact' : 'assumption';
 }
 
 export function migrateDocument(raw: PuzzleDocument): PuzzleDocument {
@@ -1460,7 +1662,7 @@ export function migrateDocument(raw: PuzzleDocument): PuzzleDocument {
       if (!mapped || !validBubbleIds.has(mapped)) continue;
       dstLines[idx] = mapped;
       if (srcOrders[idx]) dstOrders[idx] = srcOrders[idx]!;
-      if (srcCert[idx]) dstCert[idx] = srcCert[idx]!;
+      if (srcCert[idx]) dstCert[idx] = normalizeCertainty(srcCert[idx]);
     }
   }
 
@@ -1473,7 +1675,11 @@ export function migrateDocument(raw: PuzzleDocument): PuzzleDocument {
       const safe = Math.max(0, Math.trunc(Number.isFinite(count) ? count : 0));
       counts[mapped] = (counts[mapped] ?? 0) + safe;
     }
-    return { ...s, counts };
+    return {
+      ...s,
+      counts,
+      ...(s.certainty !== undefined ? { certainty: normalizeCertainty(s.certainty) } : {}),
+    };
   });
 
   // 5. Ausschlüsse normalisieren, remappen, bereinigen und deduplizieren
@@ -1497,7 +1703,7 @@ export function migrateDocument(raw: PuzzleDocument): PuzzleDocument {
       lineIndex: e.lineIndex,
       bubbleId: mapped,
       ...(keepOrder ? { order: keepOrder } : {}),
-      certainty: e.certainty ?? 'assumption',
+      certainty: normalizeCertainty(e.certainty),
     });
   }
 
@@ -1512,7 +1718,7 @@ export function migrateDocument(raw: PuzzleDocument): PuzzleDocument {
       wordId: e.wordId,
       row: e.row,
       col: e.col,
-      certainty: e.certainty ?? 'assumption',
+      certainty: normalizeCertainty(e.certainty),
     });
   }
 
@@ -1527,15 +1733,27 @@ export function migrateDocument(raw: PuzzleDocument): PuzzleDocument {
         }
       : raw.setup;
 
+  const placements: PlacedWord[] = raw.placements.map((p) =>
+    p.certainty !== undefined ? { ...p, certainty: normalizeCertainty(p.certainty) } : p,
+  );
+  const links: WordLink[] = raw.links.map((l) =>
+    l.certainty !== undefined ? { ...l, certainty: normalizeCertainty(l.certainty) } : l,
+  );
+  const pinnedSlots = Array.isArray(raw.pinnedSlots)
+    ? raw.pinnedSlots.map((p) => ({ ...p, certainty: normalizeCertainty(p.certainty) }))
+    : undefined;
+
   return {
     ...raw,
     schemaVersion: 3,
     setup: migratedSetup,
     bubbles: sortedBubbles,
+    links,
+    placements,
     lineBubbles: { H: nextLineBubblesH, V: nextLineBubblesV },
     lineBubbleOrders: { H: finalOrdersH, V: finalOrdersV },
     ...(raw.lineBubbleCertainty ? { lineBubbleCertainty: { H: nextCertH, V: nextCertV } } : {}),
-    ...(Array.isArray(raw.pinnedSlots) ? { pinnedSlots: raw.pinnedSlots } : {}),
+    ...(pinnedSlots ? { pinnedSlots } : {}),
     ...(bubbleScenarios ? { bubbleScenarios } : {}),
     exclusions: {
       lineBubbles: lineBubblesExcl,
@@ -1604,6 +1822,53 @@ export function persistDocument(doc: PuzzleDocument): void {
   try {
     if (typeof localStorage === 'undefined') return;
     localStorage.setItem(STORAGE_KEY, serializeDocument(doc));
+  } catch {
+    // Speicherlimit oder privater Modus ignorieren
+  }
+}
+
+export const CHECKPOINTS_STORAGE_KEY = 'schweizer-raetsel:checkpoints:v1';
+
+export function loadPersistedCheckpoints(): readonly Checkpoint[] {
+  try {
+    if (typeof localStorage === 'undefined') return [];
+    const raw = localStorage.getItem(CHECKPOINTS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const out: Checkpoint[] = [];
+    for (const item of parsed) {
+      if (!isObject(item) || typeof item['id'] !== 'string' || typeof item['label'] !== 'string') {
+        continue;
+      }
+      const doc = deserializeDocument(JSON.stringify(item['doc']));
+      if (!doc) continue;
+      out.push({
+        id: item['id'],
+        doc,
+        label: item['label'],
+        createdAt: typeof item['createdAt'] === 'number' ? item['createdAt'] : Date.now(),
+        branchAction: typeof item['branchAction'] === 'string' ? item['branchAction'] : null,
+        stepsSince:
+          typeof item['stepsSince'] === 'number' && Number.isFinite(item['stepsSince'])
+            ? Math.max(0, Math.trunc(item['stepsSince']))
+            : 0,
+      });
+    }
+    return out.slice(-MAX_CHECKPOINTS);
+  } catch {
+    return [];
+  }
+}
+
+export function persistCheckpoints(checkpoints: readonly Checkpoint[]): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    if (checkpoints.length === 0) {
+      localStorage.removeItem(CHECKPOINTS_STORAGE_KEY);
+    } else {
+      localStorage.setItem(CHECKPOINTS_STORAGE_KEY, JSON.stringify(checkpoints));
+    }
   } catch {
     // Speicherlimit oder privater Modus ignorieren
   }

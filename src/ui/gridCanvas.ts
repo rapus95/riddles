@@ -153,8 +153,7 @@ export function renderGridCanvas(
   const cellCertainty = new Map<CellKey, ClaimCertainty>();
 
   if (options.mode === 'placement') {
-    const rankCert = (c: ClaimCertainty): number =>
-      c === 'fact' ? 2 : c === 'backtracking' ? 1 : 0;
+    const rankCert = (c: ClaimCertainty): number => (c === 'fact' ? 1 : 0);
 
     for (const p of doc.placements) {
       const w = wordMap.get(p.wordId);
@@ -352,7 +351,6 @@ export function renderGridCanvas(
       else if (hasH) classes.push('is-covered-h');
       else if (hasV) classes.push('is-covered-v');
       if (cert === 'fact') classes.push('is-cell-fact');
-      else if (cert === 'backtracking') classes.push('is-cell-backtrack');
 
       if (ghost) {
         if (ghost.severity === 'hard') classes.push('is-ghost-hard');
@@ -395,7 +393,6 @@ export function renderGridCanvas(
           : '';
 
       const conflictDot = hasConflict ? `<span class="cell-conflict-dot" title="Konflikt">!</span>` : '';
-      const btDot = !hasConflict && cert === 'backtracking' ? `<span class="cell-bt-dot" title="Backtracking">⚑</span>` : '';
       const pMark = !displayLetter ? pencilMarks.get(k) : undefined;
       const pencilHtml = pMark
         ? `<div class="cell-pencil-lanes ${pMark.orientation === 'H' ? 'is-h' : 'is-v'} ${pMark.wordCount === 1 ? 'is-pencil-single' : ''}" data-count="${pMark.wordCount}" title="${esc(pMark.tooltip)}">
@@ -411,7 +408,7 @@ export function renderGridCanvas(
 
       return `<div class="${classes.join(' ')}" data-cell="${r},${c}" data-cell-drop="${r},${c}" data-line-drop-row="${r}" data-line-drop-col="${c}" ${wordAttr}>
         ${displayLetter ? `<span class="cell-letter">${esc(displayLetter)}</span>` : pencilHtml}
-        ${conflictDot}${btDot}
+        ${conflictDot}
         ${vEdgeHtml}
         ${hEdgeHtml}
       </div>`;

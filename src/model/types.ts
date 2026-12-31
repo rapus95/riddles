@@ -32,7 +32,7 @@ export type CombinatoricsBubble = {
   readonly slots: readonly number[];
 };
 
-export type ClaimCertainty = 'fact' | 'assumption' | 'backtracking';
+export type ClaimCertainty = 'fact' | 'assumption';
 
 export type ConflictSeverity = 'none' | 'soft' | 'hard';
 
@@ -304,10 +304,15 @@ export type PuzzleDocument = {
   readonly placements: readonly PlacedWord[];
 };
 
-export type BranchSnapshot = {
+export type Checkpoint = {
+  readonly id: string;
   readonly doc: PuzzleDocument;
   readonly label: string;
   readonly createdAt: number;
+  /** Erster mutierender Schritt direkt nach diesem Checkpoint (Branch-Off-Gedanke). */
+  readonly branchAction: string | null;
+  /** Anzahl mutierender Schritte seit diesem Checkpoint. */
+  readonly stepsSince: number;
 };
 
 export type BubbleSlotRange = {

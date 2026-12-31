@@ -135,10 +135,6 @@ export function summarizeLineWorldlines(
         .filter((c): c is ClaimCertainty => c !== undefined);
       if (certs.length > 0 && certs.every((c) => c === 'fact')) {
         effectiveExclusionCertainty = 'fact';
-      } else if (certs.includes('assumption')) {
-        effectiveExclusionCertainty = 'assumption';
-      } else if (certs.length > 0) {
-        effectiveExclusionCertainty = 'backtracking';
       } else {
         effectiveExclusionCertainty = 'assumption';
       }

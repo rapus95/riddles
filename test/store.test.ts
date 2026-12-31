@@ -1,14 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { createPreset168 } from '../src/model/presets.ts';
 import {
+  acceptAllCheckpoints,
+  acceptCheckpoint,
   addWordLink,
   appendBubbleSlot,
   assignLineBubble,
+  backtrackToCheckpoint,
   clearCrossToggles,
   clearLineBubble,
   closeAlignDialog,
   coupleCellIntersection,
-  createBranch,
   createBubble,
   createBubbleScenario,
   createInitialStore,
@@ -16,7 +18,6 @@ import {
   deleteBubble,
   deleteBubbleScenario,
   deserializeDocument,
-  discardBranch,
   duplicateBubbleScenario,
   flipOrientationFacet,
   mergeBubbles,
@@ -24,11 +25,11 @@ import {
   movePlacedWord,
   openAlignDialog,
   placeWordWithCluster,
+  pushCheckpoint,
   redo,
   removeBubbleSlot,
   removePlacement,
   removeWordLink,
-  restoreBranch,
   serializeDocument,
   setActiveOrientation,
   setCellCharPos,
@@ -220,31 +221,94 @@ describe('puzzleStore lifecycle', () => {
     s = placeWordWithCluster(s, 'H:BAHR', 9, 0);
     expect(s.doc.placements.find((p) => p.wordId === 'H:BAHR')?.certainty).toBe('fact');
 
-    s = setPlacementCertainty(s, 'H:BAHR', 'backtracking');
-    expect(s.doc.placements.find((p) => p.wordId === 'H:BAHR')?.certainty).toBe('backtracking');
+    s = setPlacementCertainty(s, 'H:BAHR', 'assumption');
+    expect(s.doc.placements.find((p) => p.wordId === 'H:BAHR')?.certainty).toBe('assumption');
   });
 
-  it('supports branch creation, restore (with undo), and discard', () => {
+  it('supports nested multi-step checkpoints with branch-off action labels, direct jump, undo, and accept', () => {
     let s = createInitialStore(createPreset168());
+    s = createBubble(s, 'H', [4, 5, 5]);
+    const bId = s.activeBubbleId!;
+
+    // Push CP 1 and make first move
+    s = pushCheckpoint(s, 'CP 1');
+    expect(s.checkpoints).toHaveLength(1);
+    expect(s.checkpoints[0]?.branchAction).toBeNull();
+    expect(s.checkpoints[0]?.stepsSince).toBe(0);
+
     s = placeWordWithCluster(s, 'H:BAHR', 9, 0);
-    s = createBranch(s, 'Testpfad');
-    expect(s.branchSnapshot).not.toBeNull();
+    expect(s.checkpoints[0]?.branchAction).toBe('BAHR @ Z10·S1');
+    expect(s.checkpoints[0]?.stepsSince).toBe(1);
 
-    s = placeWordWithCluster(s, 'H:ARNO', 0, 0);
-    expect(s.doc.placements.length).toBe(2);
-
-    s = restoreBranch(s);
-    expect(s.branchSnapshot).toBeNull();
-    expect(s.doc.placements.map((p) => p.wordId)).toEqual(['H:BAHR']);
-
-    // Restore itself is undoable
+    // Undo first move resets branchAction to null so next move replaces it
     s = undo(s);
-    expect(s.doc.placements.length).toBe(2);
+    expect(s.checkpoints[0]?.stepsSince).toBe(0);
+    expect(s.checkpoints[0]?.branchAction).toBeNull();
 
-    s = createBranch(s);
-    s = discardBranch(s);
-    expect(s.branchSnapshot).toBeNull();
-    expect(s.doc.placements.length).toBe(2);
+    // Redo / place again, switch to Fact mode inside checkpoint, assign bubble
+    s = placeWordWithCluster(s, 'H:BAHR', 9, 0);
+    s = setClaimMode(s, 'fact');
+    s = assignLineBubble(s, 'H', 0, bId, [4, 5, 5]);
+    expect(s.doc.lineBubbleCertainty?.H[0]).toBe('fact');
+    expect(s.checkpoints[0]?.stepsSince).toBe(2);
+    expect(s.checkpoints[0]?.branchAction).toBe('BAHR @ Z10·S1');
+
+    // Push nested CP 2 and make a diverging exclusion
+    s = pushCheckpoint(s, 'CP 2');
+    expect(s.checkpoints).toHaveLength(2);
+    s = toggleWordPlacementExclusion(s, 'H:ARNO', 0, 0);
+    expect(s.checkpoints[1]?.branchAction).toBe('≠ ARNO @ Z1·S1');
+    expect(s.checkpoints[1]?.stepsSince).toBe(1);
+    expect(s.checkpoints[0]?.stepsSince).toBe(3);
+
+    // Backtrack once -> rolls back CP 2 only, preserves CP 1 state & label
+    s = backtrackToCheckpoint(s);
+    expect(s.checkpoints).toHaveLength(1);
+    expect(s.checkpoints[0]?.branchAction).toBe('BAHR @ Z10·S1');
+    expect(s.checkpoints[0]?.stepsSince).toBe(2);
+    expect(s.doc.placements.map((p) => p.wordId)).toEqual(['H:BAHR']);
+    expect(s.doc.lineBubbles.H[0]).toBe(bId);
+    expect(s.doc.exclusions?.wordPlacements).toHaveLength(0);
+
+    // Backtrack itself is undoable (and restores BOTH the nested checkpoint stack AND branch-off labels!)
+    s = undo(s);
+    expect(s.doc.exclusions?.wordPlacements).toHaveLength(1);
+    expect(s.checkpoints).toHaveLength(2);
+    expect(s.checkpoints[0]?.branchAction).toBe('BAHR @ Z10·S1');
+    expect(s.checkpoints[0]?.stepsSince).toBe(3);
+    expect(s.checkpoints[1]?.branchAction).toBe('≠ ARNO @ Z1·S1');
+    expect(s.checkpoints[1]?.stepsSince).toBe(1);
+    s = redo(s);
+    expect(s.doc.exclusions?.wordPlacements).toHaveLength(0);
+    expect(s.checkpoints).toHaveLength(1);
+    expect(s.checkpoints[0]?.branchAction).toBe('BAHR @ Z10·S1');
+    expect(s.checkpoints[0]?.stepsSince).toBe(2);
+
+    // Second backtrack -> rolls back CP 1 cleanly
+    s = backtrackToCheckpoint(s);
+    expect(s.checkpoints).toHaveLength(0);
+    expect(s.doc.placements).toHaveLength(0);
+    expect(s.doc.lineBubbles.H[0]).toBeUndefined();
+
+    // Direct jump from depth 2 to CP 1
+    s = pushCheckpoint(s, 'Root');
+    const rootId = s.checkpoints[0]!.id;
+    s = placeWordWithCluster(s, 'H:BAHR', 9, 0);
+    s = pushCheckpoint(s, 'Inner');
+    s = placeWordWithCluster(s, 'H:ARNO', 0, 0);
+    s = backtrackToCheckpoint(s, rootId);
+    expect(s.checkpoints).toHaveLength(0);
+    expect(s.doc.placements).toHaveLength(0);
+
+    // Accept one / accept all keeps document intact
+    s = placeWordWithCluster(s, 'H:BAHR', 9, 0);
+    s = pushCheckpoint(s, 'A');
+    s = pushCheckpoint(s, 'B');
+    s = acceptCheckpoint(s);
+    expect(s.checkpoints).toHaveLength(1);
+    s = acceptAllCheckpoints(s);
+    expect(s.checkpoints).toHaveLength(0);
+    expect(s.doc.placements.map((p) => p.wordId)).toEqual(['H:BAHR']);
   });
 
   it('couples intersecting unlinked H+V words at a cell', () => {
@@ -400,11 +464,11 @@ describe('puzzleStore lifecycle', () => {
     expect(s.doc.lineBubbles.H[0]).toBeUndefined();
     expect(s.doc.exclusions?.lineBubbles).toHaveLength(1);
 
-    // Branch + word exclusions
-    s = createBranch(s, 'Vor Ausschluss');
+    // Checkpoint + word exclusions
+    s = pushCheckpoint(s, 'Vor Ausschluss');
     s = toggleWordPlacementExclusion(s, 'H:ARNO', 0, 0);
     expect(s.doc.exclusions?.wordPlacements).toHaveLength(1);
-    s = restoreBranch(s);
+    s = backtrackToCheckpoint(s);
     expect(s.doc.exclusions?.wordPlacements).toHaveLength(0);
 
     // Placing a word clears its exclusion; excluding a placed word removes placement
@@ -542,7 +606,7 @@ describe('puzzleStore lifecycle', () => {
     expect(migrated!.lineBubbleCertainty?.H).toEqual({
       0: 'fact',
       1: 'assumption',
-      2: 'backtracking',
+      2: 'assumption',
     });
     expect(migrated!.bubbleScenarios?.[0]?.counts).toEqual({ b1: 9 });
     expect(migrated!.placements).toEqual([{ wordId: 'H:BAHR', row: 9, col: 0, certainty: 'fact' }]);

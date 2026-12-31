@@ -2,15 +2,17 @@ import { buildAlignPiece, hasAnyPossibleAlignment } from '../model/clusters.ts';
 import { checkVictory } from '../model/conflicts.ts';
 import type { AppStep, ClaimCertainty, Orientation } from '../model/types.ts';
 import {
+  acceptAllCheckpoints,
+  acceptCheckpoint,
   addWordLink,
   appendBubbleSlot,
   assignLineBubble,
+  backtrackToCheckpoint,
   clearAllPlacements,
   clearCrossToggles,
   clearLineBubble,
   closeAlignDialog,
   coupleCellIntersection,
-  createBranch,
   createBubble,
   createBubbleScenario,
   createInitialStore,
@@ -18,21 +20,22 @@ import {
   deleteBubble,
   deleteBubbleScenario,
   deserializeDocument,
-  discardBranch,
   duplicateBubbleScenario,
   flipOrientationFacet,
   loadAndMigratePersistedDocument,
+  loadPersistedCheckpoints,
   loadPresetSetup,
   mergeBubbles,
   openAlignDialog,
+  persistCheckpoints,
   persistDocument,
   placeWordWithCluster,
+  pushCheckpoint,
   redo,
   removeBubbleSlot,
   removePlacement,
   removeWordLink,
   resizeGrid,
-  restoreBranch,
   serializeDocument,
   setActiveBubbleId,
   setActiveScenario,
@@ -101,7 +104,10 @@ export function mountApp(root: HTMLElement): void {
   applyTheme(theme);
 
   const loaded = loadAndMigratePersistedDocument();
-  let state: StoreState = createInitialStore();
+  let state: StoreState = {
+    ...createInitialStore(),
+    checkpoints: loadPersistedCheckpoints(),
+  };
   if (loaded) {
     state = { ...state, doc: loaded.doc };
     if (loaded.migrated) {
@@ -139,8 +145,10 @@ export function mountApp(root: HTMLElement): void {
   };
 
   const update = (next: StoreState, persist = true): void => {
+    const checkpointsChanged = next.checkpoints !== state.checkpoints;
     state = next;
     if (persist) persistDocument(state.doc);
+    if (checkpointsChanged) persistCheckpoints(state.checkpoints);
     render();
   };
 
@@ -191,8 +199,8 @@ export function mountApp(root: HTMLElement): void {
       ? `<span class="badge badge-ok">✓ Gelöst!</span>`
       : `<span class="badge ${victory.conflictCount > 0 ? 'badge-err' : ''}">V ${victory.placedV}/${victory.totalV} · H ${victory.placedH}/${victory.totalH}</span>`;
 
-    const stepBtn = (step: AppStep, label: string): string =>
-      `<button type="button" class="phase-pill ${state.step === step ? 'is-active' : ''}" data-step="${step}">${label}</button>`;
+    const stepBtn = (step: AppStep, label: string, shortcut: string): string =>
+      `<button type="button" class="phase-pill ${state.step === step ? 'is-active' : ''}" data-step="${step}" title="${step === 'setup' ? '1. Setup' : step === 'bubbles' ? '2. Bubbles' : step === 'crosses' ? '3. Kreuze' : '4. Placement'} (Shortcut: ${shortcut})">${label}</button>`;
 
     const modeBtn = (
       mode: ClaimCertainty,
@@ -204,10 +212,36 @@ export function mountApp(root: HTMLElement): void {
         <span class="mode-icon">${icon}</span><span class="mode-label-full"> ${label}</span><span class="mode-label-short">${shortcut}</span>
       </button>`;
 
-    const branchHtml = state.branchSnapshot
-      ? `<button type="button" class="btn btn-restore btn-sm" id="btn-restore-branch" title="Zurück zu ${esc(state.branchSnapshot.label)}">↩ Restore</button>
-         <button type="button" class="btn btn-ghost btn-sm" id="btn-discard-branch" title="Branch-Tag verwerfen und aktuellen Stand behalten">✓</button>`
-      : `<button type="button" class="btn btn-secondary btn-sm" id="btn-create-branch" title="Aktuellen Stand als Rücksprungpunkt merken">⎇ Branch</button>`;
+    const cpCount = state.checkpoints.length;
+    const checkpointBtnHtml = `<button type="button" class="btn btn-secondary btn-sm" id="btn-push-checkpoint" title="Checkpoint setzen (Shortcut: C)">⚑ <span class="cp-btn-full">Checkpoint</span><span class="cp-btn-short">CP</span></button>${
+      cpCount > 0
+        ? `<button type="button" class="btn btn-restore btn-sm" id="btn-backtrack" title="Zum letzten Checkpoint zurückrollen (Shortcut: B)">↩ <span class="cp-btn-full">Backtrack (${cpCount})</span><span class="cp-btn-short">${cpCount}</span></button>`
+        : ''
+    }`;
+
+    const checkpointBarHtml =
+      cpCount > 0
+        ? `<div class="checkpoint-bar" role="region" aria-label="Backtrack-Checkpoints">
+            <div class="checkpoint-trail">
+              ${state.checkpoints
+                .map(
+                  (cp, idx) =>
+                    `${idx > 0 ? '<span class="cp-sep" aria-hidden="true">›</span>' : ''}<button type="button" class="cp-chip ${idx === cpCount - 1 ? 'is-top' : ''}" data-backtrack-id="${esc(cp.id)}" title="Zurück zu ${esc(cp.label)} (${cp.branchAction ? `vor: ${esc(cp.branchAction)}` : 'noch kein Schritt'}) · Klick rollt hierhin zurück">
+                      <span class="cp-idx">⚑ #${idx + 1}</span>
+                      <span class="cp-action">${cp.branchAction ? esc(cp.branchAction) : 'wartet…'}</span>
+                      ${cp.stepsSince > 0 ? `<span class="cp-steps">+${cp.stepsSince}</span>` : ''}
+                    </button>`,
+                )
+                .join('')}
+            </div>
+            <div class="checkpoint-bar-actions">
+              <button type="button" class="btn btn-secondary btn-xs" id="btn-cp-push-inline" title="Weiteren geschachtelten Checkpoint setzen (C)">+ CP</button>
+              <button type="button" class="btn btn-restore btn-xs" id="btn-cp-backtrack-inline" title="Zum letzten Checkpoint zurückrollen (B)">↩ Backtrack</button>
+              <button type="button" class="btn btn-ghost btn-xs" id="btn-cp-accept" title="Letzten Checkpoint übernehmen (Stand behalten)">✓</button>
+              ${cpCount > 1 ? '<button type="button" class="btn btn-ghost btn-xs" id="btn-cp-accept-all" title="Alle Checkpoints übernehmen (Stand behalten)">✓ Alle</button>' : ''}
+            </div>
+          </div>`
+        : '';
 
     root.innerHTML = `<div class="app-shell">
       <header class="topbar">
@@ -220,9 +254,9 @@ export function mountApp(root: HTMLElement): void {
         </div>
         <div class="topbar-actions">
           ${progressBadge}
-          ${branchHtml}
-          <button type="button" class="btn btn-secondary btn-sm" id="btn-undo" ${state.past.length === 0 ? 'disabled' : ''} title="Rückgängig (Strg+Z)">↶</button>
-          <button type="button" class="btn btn-secondary btn-sm" id="btn-redo" ${state.future.length === 0 ? 'disabled' : ''} title="Wiederholen (Strg+Y)">↷</button>
+          ${checkpointBtnHtml}
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-undo" ${state.past.length === 0 ? 'disabled' : ''} title="Rückgängig (Q / Strg+Z)">↶</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-redo" ${state.future.length === 0 ? 'disabled' : ''} title="Wiederholen (E / Strg+Y)">↷</button>
           <button type="button" class="btn btn-ghost btn-sm" id="btn-toggle-theme" title="Theme umschalten (OLED Schwarz / Slate)">${theme === 'oled' ? '☾ OLED' : '◐ Slate'}</button>
           <button type="button" class="btn btn-ghost btn-sm hide-xs" id="btn-export" title="Als JSON speichern">Export</button>
           <label class="btn btn-ghost btn-sm file-label hide-xs" title="JSON laden">
@@ -234,13 +268,13 @@ export function mountApp(root: HTMLElement): void {
 
       <div class="global-controls-bar" aria-label="Globale Filter und Claim-Modus">
         <div class="global-orient-bar ${state.activeOrientation === 'V' ? 'is-filtered-v' : state.activeOrientation === 'H' ? 'is-filtered-h' : 'is-unfiltered'}" role="group" aria-label="Ausrichtungs-Filter">
-          <button type="button" aria-pressed="${state.activeOrientation === 'V'}" class="global-orient-btn is-v ${state.activeOrientation === 'V' ? 'is-active' : ''}" data-toggle-orient="V" title="Nach Vertikal filtern · erneutes Antippen hebt Filter auf (Shortcut: T)">
+          <button type="button" aria-pressed="${state.activeOrientation === 'V'}" class="global-orient-btn is-v ${state.activeOrientation === 'V' ? 'is-active' : ''}" data-toggle-orient="V" title="Nach Vertikal filtern · erneutes Antippen hebt Filter auf (Shortcut: R)">
             <span class="global-orient-inner">
               <span class="global-orient-title"><span class="orient-label-full">Vertikal (${state.doc.setup.rows})</span><span class="orient-label-short">V (${state.doc.setup.rows})</span></span>
               <span class="orient-tab-meta">${countV} W</span>
             </span>
           </button>
-          <button type="button" aria-pressed="${state.activeOrientation === 'H'}" class="global-orient-btn is-h ${state.activeOrientation === 'H' ? 'is-active' : ''}" data-toggle-orient="H" title="Nach Horizontal filtern · erneutes Antippen hebt Filter auf (Shortcut: T)">
+          <button type="button" aria-pressed="${state.activeOrientation === 'H'}" class="global-orient-btn is-h ${state.activeOrientation === 'H' ? 'is-active' : ''}" data-toggle-orient="H" title="Nach Horizontal filtern · erneutes Antippen hebt Filter auf (Shortcut: R)">
             <span class="global-orient-inner">
               <span class="global-orient-title"><span class="orient-label-full">Horizontal (${state.doc.setup.cols})</span><span class="orient-label-short">H (${state.doc.setup.cols})</span></span>
               <span class="orient-tab-meta">${countH} W</span>
@@ -251,15 +285,16 @@ export function mountApp(root: HTMLElement): void {
         <div class="claim-mode-picker" role="radiogroup" aria-label="Claim-Modus">
           ${modeBtn('fact', '✓', 'Fact', 'F')}
           ${modeBtn('assumption', '?', 'Vermutung', 'G')}
-          ${modeBtn('backtracking', '⚑', 'Backtrack', 'B')}
         </div>
       </div>
 
+      ${checkpointBarHtml}
+
       <nav class="phase-stepper" aria-label="Arbeitsschritte">
-        ${stepBtn('setup', '1. Setup')}
-        ${stepBtn('bubbles', `2. Bubbles<span class="phase-meta"> (${state.doc.bubbles.length})</span>`)}
-        ${stepBtn('crosses', `3. Kreuze<span class="phase-meta"> (${state.doc.links.length})</span>`)}
-        ${stepBtn('placement', '4. Placement')}
+        ${stepBtn('setup', '1. Setup', '1')}
+        ${stepBtn('bubbles', `2. Bubbles<span class="phase-meta"> (${state.doc.bubbles.length})</span>`, '2')}
+        ${stepBtn('crosses', `3. Kreuze<span class="phase-meta"> (${state.doc.links.length})</span>`, '3')}
+        ${stepBtn('placement', '4. Placement', '4')}
       </nav>
 
       <main class="main-area" id="main-view"></main>
@@ -285,17 +320,36 @@ export function mountApp(root: HTMLElement): void {
       );
     });
 
-    root.querySelector('#btn-create-branch')?.addEventListener('click', () => {
-      update(createBranch(state), false);
-      showNotice('Branch-Punkt gesetzt');
+    const doPushCheckpoint = (): void => {
+      const next = pushCheckpoint(state);
+      update(next, false);
+      showNotice(`Checkpoint #${next.checkpoints.length} gesetzt`);
+    };
+    const doBacktrack = (checkpointId?: string): void => {
+      if (state.checkpoints.length === 0) {
+        showNotice('Kein Checkpoint gesetzt (C)');
+        return;
+      }
+      const next = backtrackToCheckpoint(state, checkpointId);
+      const targetNum = next.checkpoints.length + 1;
+      update(next);
+      showNotice(`Zurück zu Checkpoint #${targetNum}`);
+    };
+
+    root.querySelector('#btn-push-checkpoint')?.addEventListener('click', doPushCheckpoint);
+    root.querySelector('#btn-cp-push-inline')?.addEventListener('click', doPushCheckpoint);
+    root.querySelector('#btn-backtrack')?.addEventListener('click', () => doBacktrack());
+    root.querySelector('#btn-cp-backtrack-inline')?.addEventListener('click', () => doBacktrack());
+    root.querySelector('#btn-cp-accept')?.addEventListener('click', () => {
+      update(acceptCheckpoint(state), false);
+      showNotice('Checkpoint übernommen');
     });
-    root.querySelector('#btn-restore-branch')?.addEventListener('click', () => {
-      update(restoreBranch(state));
-      showNotice('Auf Branch zurückgesetzt');
+    root.querySelector('#btn-cp-accept-all')?.addEventListener('click', () => {
+      update(acceptAllCheckpoints(state), false);
+      showNotice('Alle Checkpoints übernommen');
     });
-    root.querySelector('#btn-discard-branch')?.addEventListener('click', () => {
-      update(discardBranch(state), false);
-      showNotice('Branch übernommen');
+    root.querySelectorAll<HTMLButtonElement>('[data-backtrack-id]').forEach((btn) => {
+      btn.addEventListener('click', () => doBacktrack(btn.dataset['backtrackId']));
     });
 
     root.querySelector('#btn-toggle-theme')?.addEventListener('click', () => {
@@ -327,7 +381,14 @@ export function mountApp(root: HTMLElement): void {
           showNotice('Ungültige JSON-Datei');
           return;
         }
-        update({ ...state, doc: parsed, past: [...state.past, state.doc], future: [], selectedCell: null });
+        update({
+          ...state,
+          doc: parsed,
+          checkpoints: [],
+          past: [...state.past, { doc: state.doc, checkpoints: state.checkpoints }],
+          future: [],
+          selectedCell: null,
+        });
         showNotice(`Importiert: ${parsed.setup.name}`);
       });
     });
@@ -507,6 +568,29 @@ export function mountApp(root: HTMLElement): void {
       return;
     }
 
+    if (!isInput && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+      if (ev.key === '1') {
+        ev.preventDefault();
+        update(setStep(state, 'setup'), false);
+        return;
+      }
+      if (ev.key === '2') {
+        ev.preventDefault();
+        update(setStep(state, 'bubbles'), false);
+        return;
+      }
+      if (ev.key === '3') {
+        ev.preventDefault();
+        update(setStep(state, 'crosses'), false);
+        return;
+      }
+      if (ev.key === '4') {
+        ev.preventDefault();
+        update(setStep(state, 'placement'), false);
+        return;
+      }
+    }
+
     if (
       !isInput &&
       !ev.ctrlKey &&
@@ -515,9 +599,19 @@ export function mountApp(root: HTMLElement): void {
       !(state.step === 'setup' && state.selectedCell !== null)
     ) {
       const k = ev.key.toLowerCase();
-      if (k === 't') {
+      if (k === 'r') {
         ev.preventDefault();
         update(flipOrientationFacet(state), false);
+        return;
+      }
+      if (k === 'q') {
+        ev.preventDefault();
+        update(undo(state));
+        return;
+      }
+      if (k === 'e') {
+        ev.preventDefault();
+        update(redo(state));
         return;
       }
       if (k === 'f') {
@@ -530,9 +624,23 @@ export function mountApp(root: HTMLElement): void {
         update(setClaimMode(state, 'assumption'), false);
         return;
       }
+      if (k === 'c') {
+        ev.preventDefault();
+        const next = pushCheckpoint(state);
+        update(next, false);
+        showNotice(`Checkpoint #${next.checkpoints.length} gesetzt`);
+        return;
+      }
       if (k === 'b') {
         ev.preventDefault();
-        update(setClaimMode(state, 'backtracking'), false);
+        if (state.checkpoints.length === 0) {
+          showNotice('Kein Checkpoint gesetzt (C)');
+        } else {
+          const next = backtrackToCheckpoint(state);
+          const targetNum = next.checkpoints.length + 1;
+          update(next);
+          showNotice(`Zurück zu Checkpoint #${targetNum}`);
+        }
         return;
       }
     }

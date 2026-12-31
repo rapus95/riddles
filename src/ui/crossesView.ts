@@ -169,12 +169,7 @@ export function renderCrossesView(
                   const hW = wordMap.get(link.hWordId);
                   const vW = wordMap.get(link.vWordId);
                   const ch = hW?.text[link.hIndex] ?? '?';
-                  const certDot =
-                    link.certainty === 'fact'
-                      ? '✓'
-                      : link.certainty === 'backtracking'
-                        ? '⚑'
-                        : '?';
+                  const certDot = link.certainty === 'fact' ? '✓' : '?';
                   return `<span class="link-chip is-cert-${link.certainty ?? 'assumption'}">
                     <span>${certDot} ${esc(hW?.text ?? link.hWordId)}×${esc(vW?.text ?? link.vWordId)} (${esc(ch)})</span>
                     <button type="button" class="chip-mini-btn" data-remove-link="${esc(link.id)}" title="Verankerung lösen">×</button>
